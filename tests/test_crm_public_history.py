@@ -12,6 +12,10 @@ def imported(rows, state=None, previous=()):
 
 
 class PublicHistoryTests(unittest.TestCase):
+    def test_one_hundred_pns_and_seventy_global_audiences(self):
+        _, report = imported([row(i+1,aorg=str(1000+i),audience=f'Возраст {18+i%70} лет') for i in range(100)])
+        self.assertEqual((report['public_summary']['projects'],report['public_summary']['audiences']),(100,70))
+
     def test_global_audiences_and_repeat(self):
         state, first = imported([row(), row(2, aorg='200')])
         self.assertEqual(first['public_summary']['projects'], 2)
@@ -61,6 +65,13 @@ class PublicHistoryTests(unittest.TestCase):
         result = public_history.summaries([report])[0]
         self.assertEqual((result['projects'], result['audiences']), (1, 1))
         self.assertEqual(report, original)
+
+    def test_legacy_duplicate_does_not_hide_known_period(self):
+        _, report = domain.import_rows(domain.empty_state(), [row(), row()])
+        summary = public_history.summaries([report])[0]
+        self.assertEqual((summary['projects'],summary['audiences']),(1,1))
+        self.assertEqual(summary['start'],report['rows'][0]['data']['date'])
+        self.assertEqual(summary['start'],summary['end'])
 
     def test_unknown_legacy_prefix_stays_unknown(self):
         _, report = domain.import_rows(domain.empty_state(), [row()])

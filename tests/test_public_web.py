@@ -76,6 +76,16 @@ class PublicWebTests(unittest.TestCase):
         self.assertIn('no-store',headers['Cache-Control'])
         self.assertIn('DOMParser',body)
 
+    def test_crm_counts_have_readable_russian_labels(self):
+        summary=dict(start='2026-11-01',end='2026-11-01',projects=1,audiences=2)
+        text=BeautifulSoup(pages.crm_card(summary),'html.parser').get_text(' ',strip=True)
+        self.assertIn('1 новый проект',text)
+        self.assertIn('2 новые ЦА',text)
+        summary.update(projects=11,audiences=None)
+        text=BeautifulSoup(pages.crm_card(summary),'html.parser').get_text(' ',strip=True)
+        self.assertIn('11 новых проектов',text)
+        self.assertIn('нет данных',text)
+
     def test_nested_disclosures_and_escaping(self):
         material=dict(title='<script>bad</script>',source='ФОМ',url='javascript:alert(1)',published_at=None,
                       findings=[dict(block_title='Покупки',block_index=1,value='38%',summary='<img src=x>',

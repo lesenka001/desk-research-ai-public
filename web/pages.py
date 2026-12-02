@@ -60,12 +60,19 @@ def intro(title, lead, note=''):
             + (f'<div class="intro-note">{note}</div>' if note else '') + '</div>')
 
 
+def quantity_label(value, forms):
+    if value is None: return forms[2]
+    if 11 <= value % 100 <= 14: return forms[2]
+    return forms[0] if value % 10 == 1 else forms[1] if value % 10 in (2,3,4) else forms[2]
+
+
 def crm_card(summary):
     start,end = summary['start'],summary['end']
     period = date_label(start) if start == end else f'{date_label(start)} — {date_label(end)}'
     counts = ''.join('<div><strong>' + esc(summary[key] if summary[key] is not None else 'нет данных')
-                     + '</strong><span>' + label + '</span></div>'
-                     for key,label in [('projects','новых проектов'),('audiences','новых ЦА')])
+                     + '</strong> <span>' + quantity_label(summary[key],forms) + '</span></div>'
+                     for key,forms in [('projects',('новый проект','новых проекта','новых проектов')),
+                                       ('audiences',('новая ЦА','новые ЦА','новых ЦА'))])
     return ('<article class="event"><div class="event-label"><span class="event-dot"></span>'
             'База проектов · CRM</div><h3>Загружена база проектов</h3>'
             f'<p class="event-period">Период завершения проектов: {period}</p>'
@@ -75,7 +82,7 @@ def crm_card(summary):
 def day_card(day):
     stamp = day['date']
     result = (f'<section class="update-day" id="day-{stamp.isoformat()}">'
-              f'<h2>{date_label(stamp,False)}<span class="day-year">{stamp.year}</span></h2>'
+              f'<h2>{date_label(stamp,False)} <span class="day-year">{stamp.year}</span></h2>'
               '<div class="day-events">')
     result += ''.join(crm_card(s) for s in day['crm'])
     if day['count']:

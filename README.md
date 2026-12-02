@@ -247,3 +247,21 @@ Excel-файлы и дампы базы нельзя добавлять в Git.
 Перед обновлением задайте PROMPT_VERSION=audience-primary-findings-v7.
 Worker отвергает устаревшие версии v5/v6 до обращения к БД и API.
 Подробности: specs/003-primary-findings-comparison/runtime.md.
+
+## SPEC 006: история пополнений и HTML-превью
+
+Локальная реализация: `/` — история загрузок CRM и основных находок,
+`/research` — архив исследований с цитатами, `/calculate-ir` и `/crm-search`
+— страницы будущих функций, `/crm` — прежняя закрытая база владельца.
+Требования и результаты: [SPEC 006](specs/006-home-update-history/spec.md)
+и [runtime.md](specs/006-home-update-history/runtime.md). Выпуск еще не выполнялся.
+
+`crm/public_history.py` фиксирует сводки в JSONB-отчетах импорта;
+`web/history.py` читает публичные данные без изменения CRM;
+`web/layout.py`, `web/pages.py`, `web/site.css`, `web/site.js` — общий интерфейс.
+
+Собрать HTML без БД: `.\.venv\Scripts\python.exe -B scripts/preview_site.py`.
+Открыть `_temp/local-preview/spec006/index.html`. Все данные демонстрационные;
+из этого файла доступны страницы меню. Превью не включается в Git/Docker.
+Для Windows при работе с SQL-схемой задайте `PYTHONUTF8=1`, как в Docker.
+Opt-in приемка PostgreSQL описана в runtime.md; production-БД не используется.

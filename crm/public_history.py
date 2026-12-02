@@ -48,7 +48,8 @@ class Ledger:
         if any(pn not in before_pns and pn not in admitted for pn in uncertain):
             self.complete = False
         dates = []
-        date_unknown = bool(uncertain)
+        date_unknown = any(pn not in admitted or data != admitted[pn]
+                           for pn, data in uncertain.items())
         for data in admitted.values():
             try:
                 dates.append(date.fromisoformat(data['date']))
