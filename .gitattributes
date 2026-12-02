@@ -1,2 +1,2 @@
 # Preserve the byte-for-byte CSV relocated from the original prototype.
-/_temp/legacy-sample-data/tracked-originals/findings.csv -text
+/_temp/legacy-sample-data/tracked-originals/findings.csv -text whitespace=cr-at-eol
