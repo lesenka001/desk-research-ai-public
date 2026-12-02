@@ -4,3 +4,18 @@ __pycache__/
 .DS_Store
 .venv/
 quality_report*.json
+_temp/cache/
+_temp/quality-reports/
+_temp/feature-2-interview/
+_temp/local-preview/
+_temp/local-crm-draft/
+
+# Local artifacts stay on this computer; preserve only relocated Git history.
+_temp/*
+!_temp/spec-history/
+!_temp/legacy-sample-data/
+_temp/legacy-sample-data/*
+!_temp/legacy-sample-data/README.md
+!_temp/legacy-sample-data/tracked-originals/
+.agents/
+skills-lock.json

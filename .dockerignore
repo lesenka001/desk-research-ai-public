@@ -4,5 +4,7 @@
 __pycache__
 *.pyc
 .DS_Store
-props
+_temp
 db/.ruff_cache
+.agents
+skills-lock.json
