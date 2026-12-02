@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 from psycopg.types.json import Jsonb
 
 import db
-from crm import domain
+from crm import domain, public_history
 
 
 def load(before=None):
@@ -72,6 +72,11 @@ def _change(operation, kind, filename=None):
             if row is None:
                 raise RuntimeError('CRM schema is not initialized')
             state, report = operation(_initialize_locked(conn, row[0]))
+            if kind == 'import':
+                previous = conn.execute(
+                    "SELECT report FROM crm_history WHERE kind = 'import' ORDER BY id"
+                ).fetchall()
+                public_history.attach(report, state, (row[0] for row in previous))
             event_id = _persist(conn, state, kind, report, filename)
     return event_id, report
 
