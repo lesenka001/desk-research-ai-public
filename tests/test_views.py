@@ -17,6 +17,7 @@ from bot.main import (
     send_new,
 )
 from web.main import render
+from web import history as web_history, pages as web_pages
 import web.main as web_main
 
 
@@ -112,12 +113,11 @@ class WebConnection:
                         1,
                         1,
                         "Покупали",
-                        "conditional_share",
-                        "direct",
                         "22%",
                         "покупатели кофе",
                         "покупатели кофе",
                         "22% покупателей выбирают растворимый кофе.",
+                        "Цитата 22%", "Кофе", "direct",
                     )
                 ]
             )
@@ -477,7 +477,7 @@ class ViewTests(unittest.TestCase):
 
     def test_web_renders_statistical_fields(self):
         conn = WebConnection()
-        page = render(conn)
+        page = web_pages.archive(dict(materials=web_history.findings(conn,[10]),page=1,has_more=False))
         self.assertIn("Навигатор достижимости ЦА", page)
         self.assertNotIn("Условная", page)
         self.assertIn("покупатели кофе", page)
@@ -503,7 +503,7 @@ class ViewTests(unittest.TestCase):
         self.assertIn(CURRENT_AUDIENCE_FINDING_SQL, selection_query)
 
         web_conn = EmptyWebConnection()
-        page = render(web_conn)
+        page = web_pages.archive(dict(materials=web_history.findings(web_conn,[10]),page=1,has_more=False))
         self.assertIn("Находок пока нет", page)
         web_query = next(
             query for query, _ in web_conn.queries if "SELECT m.published_at" in query

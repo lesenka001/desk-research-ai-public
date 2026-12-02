@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from crm import domain, store
+from web.layout import CSS as SITE_CSS, navigation
 
 COOKIE = 'ir_crm_owner'
 TTL = 8 * 60 * 60
@@ -125,10 +126,9 @@ def shell(body, token=None):
                    '<button class="link">Выйти</button></form>') if token else ''
     return ('<!doctype html><html lang="ru"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>База проектов · Навигатор IR</title><style>{CSS}</style></head><body>'
-            '<header><a class="wordmark" href="/crm">Навигатор IR<small>История исследований</small></a>'
-            f'<div class="header-right"><a href="/">Открытые исследования</a>{exit_button}</div></header>'
-            f'<main>{body}</main></body></html>')
+            f'<title>База проектов · Навигатор IR</title><style>{CSS}\n{SITE_CSS}</style></head><body>'
+            + navigation('/crm', exit_button) + f'<main>{body}</main></body></html>')
+
 
 
 def login_page(message=''):

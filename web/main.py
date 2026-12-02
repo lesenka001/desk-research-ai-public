@@ -1,207 +1,84 @@
-"""Web: one page with the latest audience-research statistics."""
+"""Public updates, research archive and private owner CRM."""
 
-import html
-import os
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import db
-from web.crm import routes as crm_routes
 from bot.main import CURRENT_AUDIENCE_FINDING_SQL
+from web import history, pages
+from web.crm import routes as crm_routes
 
-SERVICE = "web"
-
-PAGE = """<!doctype html>
-<html lang="ru"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Навигатор достижимости ЦА</title>
-<style>
-  body {{ font-family: -apple-system, system-ui, sans-serif; margin: 0; background: #f6f5f1; color: #1a1a1a; }}
-  main {{ max-width: 960px; margin: 0 auto; padding: 24px 16px; }}
-  h1 {{ font-size: 28px; margin: 0 0 4px; }}
-  .muted {{ color: #6b6b6b; font-size: 14px; }}
-  .map {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 24px 0; }}
-  .block {{ background: #fff; border: 1px solid #1a1a1a; padding: 12px 14px; min-width: 150px; }}
-  .block b {{ display: block; font-size: 16px; }}
-  .block span {{ font-size: 13px; color: #6b6b6b; }}
-  .arrow {{ font-size: 22px; }}
-  .stats {{ display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 24px; font-size: 15px; }}
-  table {{ width: 100%; border-collapse: collapse; background: #fff; font-size: 14px; }}
-  th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid #e3e1da; vertical-align: top; }}
-  th {{ font-weight: 600; background: #ecebe5; }}
-  a {{ color: #1a1a1a; }}
-  .tag {{ background: #e8f5c8; padding: 1px 6px; white-space: nowrap; }}
-  .material-row td {{ background: #1a1a1a; color: #fff; padding-top: 12px; padding-bottom: 12px; }}
-  .material-row a {{ color: #fff; font-weight: 700; }}
-  .block-row td {{ background: #dddcd5; font-weight: 700; }}
-</style></head>
-<body><main>
-<h1>Навигатор достижимости ЦА</h1>
-<p><a href="/crm">База проектов · вход владельца</a></p>
-<div class="muted">Открытые исследования и статистика, потенциально полезные для оценки целевых аудиторий.</div>
-
-<div class="map">
-  <div class="block"><b>Сбор</b><span>collector: обходит источники</span></div><div class="arrow">&rarr;</div>
-  <div class="block"><b>База</b><span>Postgres: хранит все</span></div><div class="arrow">&rarr;</div>
-  <div class="block"><b>Обработка</b><span>worker: извлекает проверяемые показатели</span></div><div class="arrow">&rarr;</div>
-  <div class="block"><b>Страница</b><span>web: показывает находки</span></div>
-</div>
-
-<div class="stats">
-  <div>Источников: <b>{sources}</b></div>
-  <div>Материалов: <b>{materials}</b></div>
-  <div>Находок: <b>{findings}</b></div>
-  <div>Последний сбор: <b>{last_run}</b></div>
-</div>
-
-<table>
-<tr><th>Когда</th><th>Источник</th><th>Для IR</th><th>Показатель</th><th>Аудитория и база</th><th>Находка</th></tr>
-{rows}
-</table>
-</main></body></html>"""
-
-ROW = """<tr><td>{date}</td><td>{source}</td><td>{applicability}</td><td>{value}</td>
-<td>{audience}</td><td>{summary}</td></tr>"""
-
-IR_LABELS = {
-    "direct": "прямо",
-    "indirect": "косвенно",
-    "context_only": "только контекст",
-}
+SERVICE = 'web'
 
 
-def render(conn):
-    sources, materials, findings = conn.execute(
-        "SELECT (SELECT count(*) FROM sources), (SELECT count(*) FROM materials),"
-        " (SELECT count(*) FROM findings f JOIN materials m ON m.id = f.material_id WHERE "
-        + CURRENT_AUDIENCE_FINDING_SQL
-        + ")"
-    ).fetchone()
-    last = conn.execute(
-        "SELECT status, started_at FROM runs WHERE service = 'collector' ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    last_run = f"{last[1]:%d.%m %H:%M} UTC, {last[0]}" if last else "еще не было"
-    rows = conn.execute(
-        """SELECT m.published_at, s.name, m.id, m.title, m.url,
-                  f.block_index, f.block_position, f.block_title,
-                  f.indicator_type, f.ir_applicability, f.value,
-                  f.audience, f.percent_base, f.summary
-           FROM findings f
-           JOIN materials m ON m.id = f.material_id
-           JOIN sources s ON s.id = m.source_id
-           WHERE """
-        + CURRENT_AUDIENCE_FINDING_SQL
-        + """
-           ORDER BY m.published_at DESC NULLS LAST, m.id DESC,
-                    f.block_index, f.block_position, f.id LIMIT 100"""
-    ).fetchall()
-    rendered_rows = []
-    current_material = None
-    current_block = None
-    for (
-        published,
-        source,
-        material_id,
-        title,
-        url,
-        block_index,
-        block_position,
-        block_title,
-        indicator_type,
-        ir_applicability,
-        value,
-        audience,
-        percent_base,
-        summary,
-    ) in rows:
-        if material_id != current_material:
-            rendered_rows.append(
-                '<tr class="material-row"><td colspan="6">'
-                f'<a href="{html.escape(url, quote=True)}" target="_blank">{html.escape(title)}</a>'
-                f' · {html.escape(source)}</td></tr>'
-            )
-            current_material = material_id
-            current_block = None
-        block_key = (material_id, block_index or 1)
-        if block_key != current_block:
-            rendered_rows.append(
-                f'<tr class="block-row"><td colspan="6">{html.escape(block_title or "Находки")}</td></tr>'
-            )
-            current_block = block_key
-        rendered_rows.append(
-            ROW.format(
-                date=f"{published:%d.%m %H:%M}" if published else "",
-                source=html.escape(source),
-                applicability=html.escape(IR_LABELS.get(ir_applicability, ir_applicability or "—")),
-                value=html.escape(value or "—"),
-                audience="<br>".join(
-                    part
-                    for part in (
-                        html.escape(audience) if audience else "",
-                        f'<span class="muted">База: {html.escape(percent_base)}</span>'
-                        if percent_base
-                        else "",
-                    )
-                    if part
-                )
-                or "—",
-                summary=html.escape(summary),
-            )
-        )
-    rows_html = "\n".join(rendered_rows) or '<tr><td colspan="6">Находок пока нет</td></tr>'
-    return PAGE.format(
-        sources=sources,
-        materials=materials,
-        findings=findings,
-        last_run=last_run,
-        rows=rows_html,
-    )
+def render(conn, before=None, fragment=False):
+    return pages.home(history.updates(conn,before),fragment)
 
 
 class Handler(BaseHTTPRequestHandler):
+    def respond(self, body, status=200, content_type='text/html; charset=utf-8'):
+        data=body.encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type',content_type)
+        self.send_header('Content-Length',str(len(data)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Referrer-Policy','same-origin')
+        self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
-        if crm_routes(self):
+        if crm_routes(self): return
+        parsed=urlsplit(self.path)
+        path=parsed.path
+        if path=='/site.js':
+            self.respond(Path(__file__).with_name('site.js').read_text(encoding='utf-8'),content_type='text/javascript; charset=utf-8')
             return
-        if self.path == "/health":
-            # healthy only when the database answers too
-            try:
-                with db.connect() as conn:
-                    conn.execute("SELECT 1")
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"ok")
-            except Exception as error:
-                db.log(SERVICE, f"проверка упала: {error}")
-                self.send_response(503)
-                self.end_headers()
-                self.wfile.write(b"database unavailable")
+        if path in ('/calculate-ir','/crm-search'):
+            self.respond(pages.future(path))
+            return
+        if path not in ('/','/research','/health'):
+            self.respond(pages.error_page(404),404)
+            return
+        try:
+            query=parse_qs(parsed.query)
+            if path=='/':
+                before=date.fromisoformat(query['before'][0]) if 'before' in query else None
+                fragment=query.get('fragment')==['1']
+            elif path=='/research':
+                page=int(query.get('page',['1'])[0])
+                if not 1<=page<=1000000: raise ValueError('invalid page')
+        except (ValueError,TypeError):
+            self.respond('Неверные параметры страницы',400)
             return
         try:
             with db.connect() as conn:
-                body = render(conn).encode()
-            self.send_response(200)
+                if path=='/health':
+                    conn.execute('SELECT 1')
+                    self.respond('ok',content_type='text/plain; charset=utf-8')
+                    return
+                body=render(conn,before,fragment) if path=='/' else pages.archive(history.research(conn,page))
+            self.respond(body)
         except Exception as error:
-            db.log(SERVICE, f"страница упала: {error}")
-            body = "Страница временно недоступна".encode()
-            self.send_response(500)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt, *args):
-        db.log(SERVICE, f"запрос {self.command} {self.path}")
+            db.log(SERVICE,f'страница {path} недоступна: {error}')
+            self.respond(pages.error_page(503),503)
 
     def do_POST(self):
-        if not crm_routes(self):
-            self.send_error(404)
+        if not crm_routes(self): self.send_error(404)
+
+    def log_message(self,fmt,*args):
+        db.log(SERVICE,fmt % args)
 
 
 def main():
-    with db.connect() as conn:
-        db.init_schema(conn)
-    port = int(os.environ.get("PORT", 8000))
-    db.log(SERVICE, f"страница открыта на порту {port}")
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    with db.connect() as conn: db.init_schema(conn)
+    port=int(os.environ.get('PORT',8000))
+    db.log(SERVICE,f'страница открыта на порту {port}')
+    ThreadingHTTPServer(('0.0.0.0',port),Handler).serve_forever()
 
 
-if __name__ == "__main__":
-    main()
+if __name__=='__main__': main()
