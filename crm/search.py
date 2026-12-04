@@ -22,6 +22,13 @@ class SearchError(Exception):
         self.status = status
 
 
+class ProfileError(SearchError):
+    """Safe diagnostic code; never contains model output or CRM text."""
+    def __init__(self, code):
+        super().__init__('Не удалось подготовить поисковый профиль.')
+        self.code = code
+
+
 def model():
     return os.environ.get('CRM_SEARCH_MODEL', 'qwen3.8-27b')
 
@@ -133,6 +140,44 @@ def chunks(items, limit=24000):
     return result
 
 
+def profile_batch(part):
+    # The model only copies short local IDs. Persistent hashes stay on the server.
+    mapping = {str(i): item['id'] for i,item in enumerate(part)}
+    wire = [dict(id=str(i), descriptions=item['descriptions']) for i,item in enumerate(part)]
+    answer = chat(PROFILE_PROMPT, {'audiences': wire}, time.monotonic()+58, 2500)
+    profiles = answer.get('profiles')
+    if not isinstance(profiles, list) or len(profiles) != len(mapping):
+        raise ProfileError('profile_count')
+    clean = {}
+    for p in profiles:
+        if not isinstance(p, dict) or not isinstance(p.get('id'), str):
+            raise ProfileError('profile_shape')
+        key = p['id']
+        if key not in mapping or mapping[key] in clean:
+            raise ProfileError('profile_identity')
+        behavior, conditions = p.get('behavior'), p.get('conditions', '')
+        if not isinstance(behavior, str) or not behavior.strip() or len(behavior) > 260:
+            raise ProfileError('profile_behavior')
+        if not isinstance(conditions, str) or len(conditions) > 140:
+            raise ProfileError('profile_conditions')
+        clean[mapping[key]] = dict(behavior=behavior.strip(), conditions=conditions.strip())
+    return clean
+
+
+def prepare_part(part):
+    try:
+        clean = profile_batch(part)
+    except ProfileError as error:
+        if len(part) > 1:
+            middle = len(part)//2
+            return prepare_part(part[:middle]) + prepare_part(part[middle:])
+        db.log('web', f'Поисковый индекс CRM: профиль отклонен; code={error.code}')
+        return 1
+    for key, profile in clean.items():
+        data.save_profile(key, profile)
+    return 0
+
+
 def prepare_once():
     if not os.environ.get('OPENWEBUI_API_KEY'):
         return
@@ -148,26 +193,21 @@ def prepare_once():
                 key = data.profile_key(group, model())
                 if key not in known:
                     missing[key] = dict(id=key, descriptions=group['descriptions'])
-            for batch in chunks(missing.values(), 20000):
+            failures = 0
+            suitable = []
+            for item in missing.values():
+                if len(json.dumps(item, ensure_ascii=False)) + 2 > 20000:
+                    failures += 1
+                    db.log('web', 'Поисковый индекс CRM: профиль отклонен; code=profile_input_size')
+                else:
+                    suitable.append(item)
+            for batch in chunks(suitable, 20000):
                 # Small output batches, irrespective of short descriptions.
                 for start in range(0, len(batch), 8):
                     part = batch[start:start+8]
-                    answer = chat(PROFILE_PROMPT, {'audiences': part}, time.monotonic()+58, 2500)
-                    profiles = answer.get('profiles')
-                    expected = {p['id'] for p in part}
-                    if not isinstance(profiles, list) or len(profiles) != len(expected):
-                        raise SearchError('Не удалось подготовить поисковую базу.')
-                    clean = {}
-                    for p in profiles:
-                        if not isinstance(p, dict) or p.get('id') not in expected or p['id'] in clean:
-                            raise SearchError('Не удалось подготовить поисковую базу.')
-                        behavior = bounded_text(p.get('behavior'), 260)
-                        conditions = p.get('conditions', '')
-                        if not isinstance(conditions, str) or len(conditions) > 140:
-                            raise SearchError('Не удалось подготовить поисковую базу.')
-                        clean[p['id']] = dict(behavior=behavior, conditions=conditions.strip())
-                    for key, profile in clean.items():
-                        data.save_profile(key, profile)
+                    failures += prepare_part(part)
+            if failures:
+                raise ProfileError('incomplete_index')
             INDEX_STATUS['error'] = False
         finally:
             lock_conn.execute('SELECT pg_advisory_unlock(%s)', (INDEX_LOCK,))
@@ -177,9 +217,10 @@ def index_loop(stop):
     while not stop.is_set():
         try:
             prepare_once()
-        except Exception:
+        except Exception as error:
             INDEX_STATUS['error'] = True
-            db.log('web', 'Поисковый индекс CRM: подготовка не завершена; повтор позже')
+            code = error.code if isinstance(error, ProfileError) else type(error).__name__
+            db.log('web', f'Поисковый индекс CRM: подготовка не завершена; code={code}; повтор позже')
         stop.wait(60 if INDEX_STATUS['error'] else 20)
 
 
@@ -192,9 +233,12 @@ def ready_groups(deadline=None):
         return [], {}
     known = data.profiles([data.profile_key(g, model()) for g in groups], deadline)
     if any(data.profile_key(g, model()) not in known for g in groups):
+        ready = sum(data.profile_key(g, model()) in known for g in groups)
         if INDEX_STATUS['error']:
-            raise SearchError('Не удалось подготовить всю поисковую базу. Повторите позже.')
-        raise SearchError('Поисковая база готовится. Попробуйте немного позже.')
+            raise SearchError(f'Подготовлено {ready} из {len(groups)} групп ЦА. '
+                              'Остальные пока не удалось обработать; подготовка будет повторена.')
+        raise SearchError(f'Поисковая база готовится: {ready} из {len(groups)} групп ЦА. '
+                          'Попробуйте немного позже.')
     return groups, known
 
 

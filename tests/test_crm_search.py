@@ -20,6 +20,49 @@ def match(key='0', score=90, index=0):
 
 
 class SearchTests(unittest.TestCase):
+    def test_profile_wire_ids_are_short_and_result_maps_back_by_id(self):
+        part=[dict(id='a'*64,descriptions=['Кофе']),dict(id='b'*64,descriptions=['Чай'])]
+        answer={'profiles':[dict(id='1',behavior='Чай',conditions=''),dict(id='0',behavior='Кофе',conditions='')]}
+        with patch.object(s,'chat',return_value=answer) as api:
+            result=s.profile_batch(part)
+        self.assertEqual([p['id'] for p in api.call_args.args[1]['audiences']],['0','1'])
+        self.assertEqual(result['a'*64]['behavior'],'Кофе')
+        self.assertEqual(result['b'*64]['behavior'],'Чай')
+
+    def test_corrupt_batch_retries_smaller_without_trusting_wrong_ids(self):
+        part=[dict(id='a'*64,descriptions=['Кофе']),dict(id='b'*64,descriptions=['Чай'])]
+        def api(_,payload,*args):
+            items=payload['audiences']
+            if len(items)>1:
+                return {'profiles':[dict(id='0',behavior='wrong',conditions='') for _ in items]}
+            return {'profiles':[dict(id='0',behavior=items[0]['descriptions'][0],conditions='')]}
+        with patch.object(s,'chat',side_effect=api) as chat,patch.object(data,'save_profile') as save:
+            self.assertEqual(s.prepare_part(part),0)
+        self.assertEqual(chat.call_count,3)
+        self.assertEqual([c.args[0] for c in save.call_args_list],['a'*64,'b'*64])
+        self.assertEqual([c.args[1]['behavior'] for c in save.call_args_list],['Кофе','Чай'])
+
+    def test_bad_singleton_is_not_saved_and_does_not_block_next_profile(self):
+        part=[dict(id='a'*64,descriptions=['Кофе']),dict(id='b'*64,descriptions=['Чай'])]
+        def api(_,payload,*args):
+            items=payload['audiences']
+            if len(items)>1 or items[0]['descriptions']==['Кофе']:
+                return {'profiles':[dict(id='unknown',behavior='BAD',conditions='') for _ in items]}
+            return {'profiles':[dict(id='0',behavior='Чай',conditions='')]}
+        with patch.object(s,'chat',side_effect=api),patch.object(data,'save_profile') as save,patch.object(s.db,'log') as log:
+            self.assertEqual(s.prepare_part(part),1)
+        save.assert_called_once_with('b'*64,dict(behavior='Чай',conditions=''))
+        self.assertIn('code=profile_identity',log.call_args.args[1])
+        self.assertNotIn('Кофе',log.call_args.args[1])
+
+    def test_network_error_does_not_fan_out_into_more_requests(self):
+        part=[dict(id='a',descriptions=['Кофе']),dict(id='b',descriptions=['Чай'])]
+        with patch.object(s,'chat',side_effect=s.SearchError('API unavailable')) as api, \
+             patch.object(data,'save_profile') as save,self.assertRaises(s.SearchError):
+            s.prepare_part(part)
+        self.assertEqual(api.call_count,1)
+        save.assert_not_called()
+
     def test_invalid_model_answers_are_rejected(self):
         candidates={'0':group_set()[0]}
         for value in ({}, {'matches':[match('unknown')]}, {'matches':[match(),match()]},

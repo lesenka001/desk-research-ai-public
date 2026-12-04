@@ -55,15 +55,15 @@ class SearchPostgresTests(unittest.TestCase):
         self.assertEqual(data.read_groups(),[])
         self.assertEqual(engine.ready_groups(),([],{}))
 
-    def test_bad_profile_batch_is_not_partially_committed(self):
+    def test_invalid_profile_is_not_saved_but_valid_independent_profile_survives(self):
         self.uploaded([row(),row(2,aorg='200',audience='Покупатели хлеба')])
         before=self.snapshot()
         def answer(_,payload,*args):
-            ids=[a['id'] for a in payload['audiences']]
-            return {'profiles':[dict(id=ids[0],behavior='Кофе',conditions=''),
-                                dict(id=ids[1],behavior='',conditions='')]}
+            return {'profiles':[dict(id=a['id'],behavior='' if 'хлеба' in a['descriptions'][0] else 'Кофе',conditions='')
+                                for a in payload['audiences']]}
         with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'),patch.object(engine,'chat',side_effect=answer):
             with self.assertRaises(engine.SearchError):engine.prepare_once()
         with db.connect() as conn:
-            self.assertEqual(conn.execute('SELECT count(*) FROM crm_search_profiles').fetchone()[0],0)
+            self.assertEqual(conn.execute('SELECT count(*) FROM crm_search_profiles').fetchone()[0],1)
         self.assertEqual(self.snapshot(),before)
+        with self.assertRaises(engine.SearchError):engine.ready_groups()
