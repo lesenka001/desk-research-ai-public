@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from crm import search as engine
 from web.layout import page
-from web.pages import esc, date_label, intro
+from web.pages import esc, date_label, quantity_label
 
 ACTIVE = threading.BoundedSemaphore(2)
 RATE_LOCK = threading.Lock()
@@ -21,14 +21,16 @@ def percent(value):
 
 def result_card(g, position):
     tracker = g['project_type'] == 'трекер'
-    caption = 'Средний IR · принятые волны ЦА' if tracker else 'Фактический IR'
-    interval = (f'<p class="ir-interval">Диапазон <b>{percent(g["low"])} — {percent(g["high"])}</b>'
-                f'<br>{g["count"]} волн в расчете</p>') if tracker else ''
+    caption = (f'Средний IR за {g["count"]} '
+               + quantity_label(g['count'], ('волну', 'волны', 'волн'))) if tracker else 'Фактический IR'
+    interval = (f'<p class="ir-interval">Диапазон IR<br><b>{percent(g["low"])} — {percent(g["high"])}</b></p>') if tracker else ''
+    sizes = [r['n'] for r in g['rows']]
+    sample = f'{min(sizes)} — {max(sizes)}' if tracker and min(sizes) != max(sizes) else str(g['n'])
     label = f'<p class="search-group-label">{esc(g["label"])}</p>' if g.get('label') else ''
     descriptions = ''.join(f'<p>{esc(d)}</p>' for d in g['descriptions'])
     rows = ''.join(f'<tr><td>{esc(r["pn"])}</td><td>{date_label(r["date"])}</td>'
                    f'<td>{r["n"]}</td><td>{percent(r["ir"])}</td></tr>' for r in g['rows'])
-    details = (f'<details class="search-waves"><summary>Принятые волны и описания ЦА ({g["count"]})</summary>'
+    details = (f'<details class="search-waves"><summary>Волны и описания ЦА ({g["count"]})</summary>'
                f'<div class="search-descriptions">{descriptions}</div><div class="search-table-wrap">'
                '<table><thead><tr><th>PN</th><th>Завершение поля</th><th>N</th><th>IR</th></tr></thead>'
                f'<tbody>{rows}</tbody></table></div>'
@@ -36,14 +38,16 @@ def result_card(g, position):
     return (f'<article class="search-result"><div class="search-ir"><span class="search-kicker">Достижимость · IR</span>'
             f'<strong>{percent(g["mean"])}</strong><span>{caption}</span>{interval}</div>'
             '<div class="search-result-content"><div class="search-result-heading">'
-            f'<span class="search-position">{position:02d}</span><h2>{esc(g["latest"])}</h2>'
+            f'<span class="search-position">{position:02d}</span>'
+            f'<h2><span class="search-aorg-label">аорг</span> {esc(g["aorg"])}</h2>'
+            f'<span class="search-pn"><span>{"PN последней волны" if tracker else "PN"}</span>'
+            f'<b>{esc(g["latest"])}</b></span>'
             f'<span class="search-type">{esc(g["project_type"])}</span></div>'
-            f'<div class="search-facts"><span>аорг <b>{esc(g["aorg"])}</b></span>'
-            f'<span>Поле закрыто <b>{date_label(g["date"])}</b></span>'
-            f'<span>{"N последней принятой волны" if tracker else "Выборка N"} <b>{g["n"]}</b></span></div>'
+            f'<div class="search-facts"><span>Поле закрыто <b>{date_label(g["date"])}</b></span>'
+            f'<span>Выборка N <b>{sample}</b></span></div>'
             f'{label}<p class="search-audience">{esc(g["matched_description"])}</p>'
-            f'<p class="search-source">Описание из {esc(g["matched_pn"])}</p>'
-            f'<div class="search-explanation"><p><b>Почему похож</b> {esc(g["reason"])}</p>'
+            + (f'<p class="search-source">Описание из {esc(g["matched_pn"])}</p>' if g['matched_pn'] != g['latest'] else '')
+            + f'<div class="search-explanation"><p><b>Почему похож</b> {esc(g["reason"])}</p>'
             f'<p><b>Что отличается</b> {esc(g["differences"])}</p></div>{details}</div></article>')
 
 
@@ -63,18 +67,15 @@ def results_html(result):
 
 
 def search_page():
-    body = intro('Найдите похожую аудиторию',
-                 'Опишите, что люди покупают, используют или делают. Найдем близкие проекты и покажем фактическую достижимость.')
+    body = '<div class="page-intro"><h1>Поиск проектов с похожей ЦА</h1></div>'
     body += ('<form id="crm-search-form" class="search-form" method="post" action="/crm-search">'
-             '<label for="audience-query">Кого вы хотите опросить?</label>'
+             '<label for="audience-query">Введите описание ЦА</label>'
              '<textarea id="audience-query" name="query" minlength="10" maxlength="4000" rows="3" required '
              'placeholder="Например: покупатели зернового кофе, которые готовят его дома несколько раз в неделю"></textarea>'
-             '<div class="search-form-bottom"><p>До 5 проектов · сначала потребительское поведение</p>'
+             '<div class="search-form-bottom">'
              '<button type="submit">Найти похожие проекты <span aria-hidden="true">↗</span></button></div></form>'
              '<p id="search-status" role="status" aria-live="polite"></p>'
-             '<section id="crm-search-results" aria-label="Результаты поиска" tabindex="-1">'
-             '<div class="search-start"><span aria-hidden="true">↗</span><p>Близкое поведение важнее одинакового возраста.</p>'
-             '<p>В результатах будут исходная ЦА, отличия и IR из принятой базы проектов.</p></div></section>')
+             '<section id="crm-search-results" aria-label="Результаты поиска" tabindex="-1"></section>')
     return page('Поиск ЦА в CRM', body, '/crm-search', scripts=True)
 
 

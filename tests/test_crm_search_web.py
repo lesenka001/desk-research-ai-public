@@ -44,6 +44,23 @@ class SearchHTTPTests(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertIn('crm-search-form',body)
         self.assertNotIn('Функция готовится',body)
+        self.assertIn('Поиск проектов с похожей ЦА',body)
+        self.assertIn('Введите описание ЦА',body)
+        self.assertNotIn('До 5 проектов',body)
+
+    def test_tracker_identity_and_sample_range(self):
+        group=group_set()[0]
+        group.update(project_type='трекер',count=2,mean=25,low=20,high=30,
+                     rows=[dict(group['rows'][0],n=100),dict(group['rows'][0],n=350)],
+                     matched_pn=group['latest'],matched_description=group['descriptions'][0],
+                     reason='Сходство',differences='Различия')
+        soup=BeautifulSoup(search.result_card(group,1),'html.parser')
+        self.assertIn(group['aorg'],soup.h2.text)
+        self.assertNotIn(group['latest'],soup.h2.text)
+        self.assertIn('PN последней волны',soup.select_one('.search-pn').text)
+        self.assertIn('Средний IR за 2 волны',soup.select_one('.search-ir').text)
+        self.assertIn('100 — 350',soup.select_one('.search-facts').text)
+        self.assertNotIn('принятые волны ЦА',soup.text)
 
     def test_post_and_escaping_and_no_owner_auth(self):
         group=group_set()[0]
