@@ -162,3 +162,42 @@ CREATE TABLE IF NOT EXISTS crm_search_profiles (
     profile     JSONB NOT NULL,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- SPEC008: complete, versioned employee projection; no CRM data is rewritten.
+CREATE TABLE IF NOT EXISTS crm_search_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision BIGINT NOT NULL DEFAULT -1,
+    format TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    route_version TEXT NOT NULL DEFAULT '',
+    total BIGINT NOT NULL DEFAULT 0,
+    enriched BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO crm_search_state(id) VALUES (1) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS crm_search_routes (
+    key TEXT PRIMARY KEY,
+    metadata JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS crm_search_groups (
+    id TEXT PRIMARY KEY,
+    aorg TEXT NOT NULL,
+    text_key TEXT NOT NULL,
+    profile_key TEXT NOT NULL,
+    route_key TEXT NOT NULL,
+    facts JSONB NOT NULL,
+    profile JSONB NOT NULL DEFAULT '{}',
+    route JSONB NOT NULL DEFAULT '{}',
+    domains TEXT[] NOT NULL DEFAULT '{}',
+    actions TEXT[] NOT NULL DEFAULT '{}',
+    terms TEXT[] NOT NULL DEFAULT '{}',
+    source_text TEXT NOT NULL,
+    field_date DATE NOT NULL,
+    document TSVECTOR NOT NULL DEFAULT ''::tsvector
+);
+CREATE INDEX IF NOT EXISTS crm_search_document_gin ON crm_search_groups USING GIN(document);
+CREATE INDEX IF NOT EXISTS crm_search_domains_gin ON crm_search_groups USING GIN(domains);
+CREATE INDEX IF NOT EXISTS crm_search_actions_gin ON crm_search_groups USING GIN(actions);
+CREATE INDEX IF NOT EXISTS crm_search_aorg_idx ON crm_search_groups(aorg);
+CREATE INDEX IF NOT EXISTS crm_search_route_key_idx ON crm_search_groups(route_key);
