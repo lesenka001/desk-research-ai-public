@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import math
+import time
+from contextlib import contextmanager
 
 from psycopg.types.json import Jsonb
 
@@ -11,11 +14,17 @@ from crm import domain
 VERSION = 'crm-behavior-v1'
 
 
+class NotReady(RuntimeError):
+    pass
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def project_groups(state):
+    if state.get('metadata_version') != 5 or state.get('audience_matching_version') != 2:
+        raise NotReady('База CRM требует обновления метаданных. Владельцу нужно один раз открыть раздел «База проектов».')
     result = []
     for summary in domain.summaries(state):
         rows = sorted(summary['rows'], key=lambda r: (r['date'], domain.pn_number(r['pn'])), reverse=True)
@@ -39,26 +48,40 @@ def profile_key(group, model):
     return digest([VERSION, model, group['text_key']])
 
 
-def read_groups():
+@contextmanager
+def connection(deadline=None):
+    left = deadline-time.monotonic() if deadline else 5
+    if left <= 0:
+        raise TimeoutError('search deadline')
+    with db.connect(timeout=max(1, math.ceil(min(5, left)))) as conn:
+        left = deadline-time.monotonic() if deadline else 5
+        if left <= 0:
+            raise TimeoutError('search deadline')
+        conn.execute("SELECT set_config('statement_timeout', %s, false)",
+                     (str(max(1,int(min(5,left)*1000))),))
+        yield conn
+
+
+def read_groups(deadline=None):
     # Never call store.load/upgrade/initialize from the employee search.
-    with db.connect() as conn:
+    with connection(deadline) as conn:
         row = conn.execute('SELECT data FROM crm_dataset WHERE id = 1').fetchone()
     if row is None:
         raise RuntimeError('CRM unavailable')
     return project_groups(row[0])
 
 
-def profiles(keys):
+def profiles(keys, deadline=None):
     if not keys:
         return {}
-    with db.connect() as conn:
+    with connection(deadline) as conn:
         rows = conn.execute('SELECT key, profile FROM crm_search_profiles WHERE key = ANY(%s)',
                             (list(set(keys)),)).fetchall()
     return dict(rows)
 
 
 def save_profile(key, profile):
-    with db.connect() as conn:
+    with connection() as conn:
         conn.execute('INSERT INTO crm_search_profiles(key, profile) VALUES (%s, %s) '
                      'ON CONFLICT (key) DO UPDATE SET profile = EXCLUDED.profile, updated_at = now()',
                      (key, Jsonb(profile)))

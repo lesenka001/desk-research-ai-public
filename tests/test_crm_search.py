@@ -2,6 +2,9 @@ import os
 import time
 import unittest
 from unittest.mock import patch
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
 
 from crm import domain, search_data as data, search as s
 from tests.test_crm_domain import row
@@ -39,7 +42,7 @@ class SearchTests(unittest.TestCase):
         with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
              patch.object(s,'ready_groups',return_value=(groups,profiles)), \
              patch.object(data,'read_groups',return_value=newer), \
-             patch.object(s,'chat',return_value={'matches':[match()]}) as api:
+             patch.object(s,'chat',return_value={'matches':[match()],'behavior_specified':True}) as api:
             result=s.search('Люди, покупающие кофе')
         self.assertEqual(result['results'][0]['mean'],77)
         self.assertEqual(result['results'][0]['n'],999)
@@ -53,7 +56,7 @@ class SearchTests(unittest.TestCase):
         with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
              patch.object(s,'ready_groups',return_value=(groups,profiles)), \
              patch.object(data,'read_groups',return_value=[]), \
-             patch.object(s,'chat',return_value={'matches':[match()]}), self.assertRaises(s.SearchError) as error:
+             patch.object(s,'chat',return_value={'matches':[match()],'behavior_specified':True}), self.assertRaises(s.SearchError) as error:
             s.search('Покупатели кофе')
         self.assertEqual(error.exception.status,409)
 
@@ -68,9 +71,48 @@ class SearchTests(unittest.TestCase):
              patch.object(s,'ready_groups',return_value=([],{})):
             self.assertTrue(s.search('Покупатели кофе')['empty'])
 
+    def test_no_behavior_warning_survives_empty_matches(self):
+        groups=group_set()
+        profiles={data.profile_key(g,s.model()):dict(behavior='Кофе',conditions='') for g in groups}
+        with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
+             patch.object(s,'ready_groups',return_value=(groups,profiles)), \
+             patch.object(data,'read_groups',return_value=groups), \
+             patch.object(s,'chat',return_value={'matches':[],'behavior_specified':False}):
+            self.assertFalse(s.search('Мужчины 25–45 лет')['behavior_specified'])
+
     def test_batches_cover_every_profile_and_deadline(self):
         items=[{'id':str(i),'text':'a'*100} for i in range(90)]
         batches=s.chunks(items,1000)
         self.assertEqual([i for b in batches for i in b],items)
         with self.assertRaises(s.SearchError):s.chunks([{'text':'a'*1000}],100)
         with self.assertRaises(s.SearchError):s.remaining(time.monotonic()-1)
+
+    def test_existing_but_unseen_id_is_rejected_and_tracker_deduplicated(self):
+        groups=group_set()
+        candidates={'0':groups[0],'1':groups[1]}
+        with patch.object(s,'chat',return_value={'matches':[match('1')],'behavior_specified':True}):
+            with self.assertRaises(s.SearchError):
+                s.rank('кофе',[{'id':'0'}],candidates,time.monotonic()+2,5)
+        # Even the first pass must reject eight groups of one tracker.
+        candidates={str(i):dict(groups[0],id=str(i)) for i in range(8)}
+        with patch.object(s,'chat',return_value={'matches':[match(str(i)) for i in range(8)],'behavior_specified':True}):
+            with self.assertRaises(s.SearchError):
+                s.rank('кофе',[{'id':str(i)} for i in range(8)],candidates,time.monotonic()+2,8)
+
+    def test_actual_http_content_length_and_total_deadline(self):
+        class API(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                time.sleep(.05)
+                body=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':'{"ok":true}'}}]}).encode()
+                self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers()
+                self.wfile.write(body)
+            def log_message(self,*args):pass
+        server=ThreadingHTTPServer(('127.0.0.1',0),API)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic',OPENWEBUI_BASE_URL=f'http://127.0.0.1:{server.server_port}'):
+                self.assertEqual(s.chat('system',{},time.monotonic()+2),{'ok':True})
+                with self.assertRaises(s.SearchError):s.chat('system',{},time.monotonic()-1)
+        finally:
+            server.shutdown();server.server_close();thread.join()

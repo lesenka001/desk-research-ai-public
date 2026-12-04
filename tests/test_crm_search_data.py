@@ -33,3 +33,10 @@ class ProjectionTests(unittest.TestCase):
         groups=data.project_groups(state)
         self.assertEqual([r['pn'] for g in groups for r in g['rows']], ['PN1'])
         self.assertEqual(groups[0]['project_type'], 'трекер')
+
+    def test_legacy_snapshot_does_not_mislabel_tracker(self):
+        state,_=domain.import_rows(domain.empty_state(),[row(),row(2)])
+        legacy={k:state[k] for k in ('projects','aliases')}
+        before=deepcopy(legacy)
+        with self.assertRaises(data.NotReady):data.project_groups(legacy)
+        self.assertEqual(legacy,before)

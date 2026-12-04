@@ -48,13 +48,13 @@ def result_card(g, position):
 
 
 def results_html(result):
+    warning = ('<p class="search-notice">В запросе не указано потребительское поведение; '
+               'результаты подобраны по остальным признакам.</p>') if result.get('behavior_specified') is False else ''
     if result['empty']:
         return '<div class="search-notice">В CRM пока нет принятых проектов для поиска.</div>'
     if not result['results']:
-        return ('<div class="search-notice"><h2>Похожие проекты не найдены</h2>'
+        return (warning+'<div class="search-notice"><h2>Похожие проекты не найдены</h2>'
                 '<p>Попробуйте описать основное потребительское поведение или более широкую категорию.</p></div>')
-    warning = ('<p class="search-notice">В запросе не указано потребительское поведение; '
-               'результаты подобраны по остальным признакам.</p>') if result.get('behavior_specified') is False else ''
     return (warning+'<div class="search-results-heading"><h2>Наиболее близкие проекты</h2>'
             '<span>По сходству ЦА</span></div>'
             + ''.join(result_card(g,i) for i,g in enumerate(result['results'],1))
@@ -96,20 +96,23 @@ def post(handler):
     acquired = False
     handler.close_connection = True
     try:
+        # Drain a bounded form before rejecting: Windows otherwise may reset the
+        # connection before the browser can receive the JSON error.
+        length = handler.headers.get('Content-Length','')
+        if not length.isdigit() or not 0 < int(length) <= 20000:
+            raise engine.SearchError('Некорректный размер запроса.',400)
+        handler.connection.settimeout(5)
+        raw = handler.rfile.read(int(length))
+        if len(raw) != int(length):
+            raise engine.SearchError('Запрос передан не полностью.',400)
         origin = handler.headers.get('Origin')
         if (not origin or urlsplit(origin).scheme not in ('http','https')
                 or urlsplit(origin).netloc != handler.headers.get('Host')
                 or handler.headers.get('Sec-Fetch-Site') == 'cross-site'):
             raise engine.SearchError('Запрос с другого сайта отклонен.',403)
         admit(handler.client_address[0])
-        length = handler.headers.get('Content-Length','')
-        if (not length.isdigit() or not 0 < int(length) <= 20000
-                or handler.headers.get('Content-Type','').split(';')[0] != 'application/x-www-form-urlencoded'):
+        if handler.headers.get('Content-Type','').split(';')[0] != 'application/x-www-form-urlencoded':
             raise engine.SearchError('Некорректная форма поиска.',400)
-        handler.connection.settimeout(5)
-        raw = handler.rfile.read(int(length))
-        if len(raw) != int(length):
-            raise engine.SearchError('Запрос передан не полностью.',400)
         fields = parse_qs(raw.decode('utf-8'), max_num_fields=2)
         if set(fields) != {'query'} or len(fields['query']) != 1:
             raise engine.SearchError('Некорректная форма поиска.',400)

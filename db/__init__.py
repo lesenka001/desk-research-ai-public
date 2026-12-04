@@ -9,8 +9,9 @@ import psycopg
 SCHEMA = Path(__file__).with_name("schema.sql")
 
 
-def connect():
-    return psycopg.connect(os.environ["DATABASE_URL"], autocommit=True)
+def connect(timeout=None):
+    kwargs = {'connect_timeout': timeout} if timeout is not None else {}
+    return psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, **kwargs)
 
 
 SCHEMA_LOCK = 4207  # any fixed number shared by all blocks

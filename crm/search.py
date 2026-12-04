@@ -101,12 +101,14 @@ RANK_PROMPT = '''Ты ищешь похожие исследования по о
 Выбери до limit результатов, сортируй от наиболее близкого. Score 0..100:
 90..100 то же поведение, 70..89 близкое, 40..69 полезное частичное,
 ниже 40 не выдавай. Это внутренняя оценка, не вероятность.
-Ответ только JSON {"matches":[{"id":"...","score":90,"reason":"почему похож",
+Ответ только JSON {"behavior_specified":true,"matches":[{"id":"...","score":90,"reason":"почему похож",
 "differences":"важные отличия или Не указаны","description_index":0}]}.
 id только из входа, без повторов. Объясняй по-русски кратко и по исходным данным.
 description_index — номер наиболее подходящего исходного описания (от нуля),
-если переданы только профили — 0. В финальном сравнении не повторяй аорг:
+если переданы только профили — 0. На каждой стадии не повторяй аорг:
 для одного проекта оставь лучшую группу. Можешь вернуть пустой matches.'''
+
+RANK_PROMPT += '\nbehavior_specified: false, если в запросе нет потребительского поведения, иначе true.'
 
 
 def bounded_text(value, length):
@@ -181,11 +183,14 @@ def index_loop(stop):
         stop.wait(60 if INDEX_STATUS['error'] else 20)
 
 
-def ready_groups():
-    groups = data.read_groups()
+def ready_groups(deadline=None):
+    try:
+        groups = data.read_groups(deadline)
+    except data.NotReady as error:
+        raise SearchError(str(error)) from None
     if not groups:
         return [], {}
-    known = data.profiles([data.profile_key(g, model()) for g in groups])
+    known = data.profiles([data.profile_key(g, model()) for g in groups], deadline)
     if any(data.profile_key(g, model()) not in known for g in groups):
         if INDEX_STATUS['error']:
             raise SearchError('Не удалось подготовить всю поисковую базу. Повторите позже.')
@@ -225,7 +230,10 @@ def validate_matches(answer, candidates, limit, final=False):
 def rank(query, items, candidates, deadline, limit, final=False):
     answer = chat(RANK_PROMPT, dict(query=query, limit=limit, final=final, candidates=items), deadline)
     allowed = {item['id']: candidates[item['id']] for item in items}
-    return validate_matches(answer, allowed, limit, final)
+    matches = validate_matches(answer, allowed, limit, True)
+    if type(answer.get('behavior_specified')) is not bool:
+        raise SearchError('Open WebUI не уточнил признаки запроса.')
+    return matches, answer['behavior_specified']
 
 
 def search(query):
@@ -234,20 +242,22 @@ def search(query):
     if not os.environ.get('OPENWEBUI_API_KEY'):
         raise SearchError('Смысловой поиск пока не настроен.')
     deadline = time.monotonic()+58
-    groups, known = ready_groups()
+    groups, known = ready_groups(deadline)
     if not groups:
         return dict(results=[], empty=True)
     revision = data.semantic_revision(groups)
     candidates = {str(i): g for i,g in enumerate(groups)}
-    items = [dict(id=k, **known[data.profile_key(g, model())]) for k,g in candidates.items()]
+    items = [dict(id=k, aorg=g['aorg'], **known[data.profile_key(g, model())]) for k,g in candidates.items()]
     batches = chunks(items)
     if len(batches) > 8:
         raise SearchError('База превышает объем быстрого поиска. Нужна настройка индекса.')
     futures = [POOL.submit(rank, query, batch, candidates, deadline, 8) for batch in batches]
-    selected = []
+    selected, behavior_specified = [], True
     try:
         for future in futures:
-            selected.extend(future.result(timeout=remaining(deadline)))
+            batch_matches, has_behavior = future.result(timeout=remaining(deadline))
+            selected.extend(batch_matches)
+            behavior_specified = behavior_specified and has_behavior
     except FutureTimeout:
         raise SearchError('Поиск занял слишком много времени. Попробуйте еще раз.', 504) from None
     finally:
@@ -262,8 +272,11 @@ def search(query):
     if len(json.dumps(full, ensure_ascii=False)) > 90000:
         raise SearchError('Слишком много длинных описаний. Уточните запрос.')
     allowed = {item['id']: candidates[item['id']] for item in full}
-    matches = rank(query, full, allowed, deadline, 5, True) if full else []
-    fresh = data.read_groups()
+    if full:
+        matches, behavior_specified = rank(query, full, allowed, deadline, 5, True)
+    else:
+        matches = []
+    fresh = data.read_groups(deadline)
     if data.semantic_revision(fresh) != revision:
         raise SearchError('База обновилась во время поиска. Повторите запрос.', 409)
     facts = {g['id']: g for g in fresh}
@@ -276,4 +289,4 @@ def search(query):
         results.append(dict(group, matched_pn=matched['pn'], matched_description=description,
                             reason=match['reason'], differences=match['differences']))
     remaining(deadline)
-    return dict(results=results, empty=False)
+    return dict(results=results, empty=False, behavior_specified=behavior_specified)
