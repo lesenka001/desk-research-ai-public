@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import db
 from crm import search_data as data, search_index as index
+from tests.test_crm_search_routing import route
 from tests.test_crm_domain import row
 from tests import test_spec006_postgres as pg
 
@@ -70,4 +71,45 @@ class RoutingProjectionTests(unittest.TestCase):
         with data.connection() as conn:
             self.assertEqual(conn.execute('SELECT revision,total FROM crm_search_state').fetchone(),previous)
             self.assertEqual(conn.execute('SELECT count(*) FROM crm_search_groups').fetchone()[0],1)
+        self.assertEqual(self.snapshot(),before)
+
+    def test_wrong_route_does_not_hide_global_semantic_terms(self):
+        self.uploaded([row(audience='Готовят эспрессо дома'),row(2,aorg='200',audience='Используют мобильный банк')])
+        index.sync_projection(MODEL,VERSION)
+        groups=data.read_groups()
+        coffee=next(g for g in groups if g['aorg']=='100')
+        key=index.route_key(coffee,MODEL,VERSION)
+        index.save_route(key,dict(route(),domains=['transport']))
+        _,found=index.candidates(dict(route(),primary_terms=['кофе']),'Покупают зерновой кофе',MODEL,VERSION)
+        self.assertEqual([g['aorg'] for g in found],['100'])
+
+    def test_missing_route_is_still_searchable_by_complete_source(self):
+        self.uploaded([row(audience='Покупатели кофе без сахара')]);index.sync_projection(MODEL,VERSION)
+        info,found=index.candidates(dict(route(),primary_terms=['кофе']),'Кофе',MODEL,VERSION)
+        self.assertEqual(info['enriched'],0)
+        self.assertEqual([g['aorg'] for g in found],['100'])
+
+    def test_format_change_rebuilds_document_and_cached_route_survives(self):
+        self.uploaded([row()]);index.sync_projection(MODEL,VERSION)
+        g=data.read_groups()[0];index.save_route(index.route_key(g,MODEL,VERSION),route())
+        with data.connection() as conn:revision=index.status(conn,MODEL,VERSION)['revision']
+        with patch.object(index,'DOCUMENT_SQL',"to_tsvector('russian','тестовыйформат')"):
+            self.assertTrue(index.publish_projection([g],revision,MODEL,VERSION))
+        with data.connection() as conn:
+            self.assertTrue(conn.execute("SELECT document @@ plainto_tsquery('russian','тестовыйформат') FROM crm_search_groups").fetchone()[0])
+            self.assertEqual(index.status(conn,MODEL,VERSION)['enriched'],1)
+
+    def test_error_after_upsert_rolls_back_all_derivative_changes(self):
+        self.uploaded([row()]);index.sync_projection(MODEL,VERSION)
+        self.uploaded([row(2,aorg='200')]);before=self.snapshot()
+        with data.connection() as conn:
+            old=conn.execute('SELECT id,facts,document FROM crm_search_groups ORDER BY id').fetchall()
+            state=conn.execute('SELECT revision,total FROM crm_search_state').fetchone()
+            conn.execute("CREATE FUNCTION reject_state() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                         "BEGIN RAISE EXCEPTION 'synthetic'; END; $$")
+            conn.execute('CREATE TRIGGER reject_state BEFORE UPDATE ON crm_search_state FOR EACH ROW EXECUTE FUNCTION reject_state()')
+        with self.assertRaises(Exception):index.sync_projection(MODEL,VERSION)
+        with data.connection() as conn:
+            self.assertEqual(conn.execute('SELECT id,facts,document FROM crm_search_groups ORDER BY id').fetchall(),old)
+            self.assertEqual(conn.execute('SELECT revision,total FROM crm_search_state').fetchone(),state)
         self.assertEqual(self.snapshot(),before)

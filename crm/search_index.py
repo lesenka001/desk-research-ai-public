@@ -44,10 +44,6 @@ def sync_projection(model, version):
 
 def publish_projection(groups, revision, model, version, before_publish=None):
     """COPY staging, then a short shared source lock guards the atomic switch."""
-    known = data.profiles([data.profile_key(g,model) for g in groups])
-    keys = [route_key(g,model,version) for g in groups]
-    with data.connection() as conn:
-        routes = dict(conn.execute('SELECT key,metadata FROM crm_search_routes WHERE key=ANY(%s)',(keys,)).fetchall()) if keys else {}
     with db.connect(timeout=5) as conn:
         with conn.transaction():
             conn.execute("SET LOCAL statement_timeout='120s'")
@@ -56,10 +52,18 @@ def publish_projection(groups, revision, model, version, before_publish=None):
             with conn.cursor().copy('COPY crm_search_stage ('+','.join(COLUMNS)+') FROM STDIN') as copy:
                 for g in groups:
                     pk,rk = data.profile_key(g,model),route_key(g,model,version)
-                    profile,route = known.get(pk,{}),routes.get(rk,{})
-                    copy.write_row((g['id'],g['aorg'],g['text_key'],pk,rk,Jsonb(g),Jsonb(profile),Jsonb(route),
-                                    route.get('domains',[]),route.get('actions',[]),route.get('terms',[]),
+                    copy.write_row((g['id'],g['aorg'],g['text_key'],pk,rk,Jsonb(g),Jsonb({}),Jsonb({}),
+                                    [],[],[],
                                     '\n'.join(g['descriptions']),g['date']))
+            # Read derivative caches under the same lock as save_route: a completed
+            # enrichment must never be overwritten by an earlier Python snapshot.
+            conn.execute('UPDATE crm_search_stage s SET profile=p.profile FROM crm_search_profiles p '
+                         'WHERE s.profile_key=p.key')
+            conn.execute("UPDATE crm_search_stage s SET route=r.metadata, "
+                         "domains=ARRAY(SELECT jsonb_array_elements_text(r.metadata->'domains')), "
+                         "actions=ARRAY(SELECT jsonb_array_elements_text(r.metadata->'actions')), "
+                         "terms=ARRAY(SELECT jsonb_array_elements_text(r.metadata->'terms')) "
+                         'FROM crm_search_routes r WHERE s.route_key=r.key')
             conn.execute('UPDATE crm_search_stage SET document='+DOCUMENT_SQL)
             if before_publish:
                 before_publish()
@@ -73,11 +77,12 @@ def publish_projection(groups, revision, model, version, before_publish=None):
                          ' WHERE crm_search_groups.facts IS DISTINCT FROM EXCLUDED.facts '
                          'OR crm_search_groups.profile IS DISTINCT FROM EXCLUDED.profile '
                          'OR crm_search_groups.route IS DISTINCT FROM EXCLUDED.route '
+                         'OR crm_search_groups.document IS DISTINCT FROM EXCLUDED.document '
                          'OR crm_search_groups.route_key <> EXCLUDED.route_key '
                          'OR crm_search_groups.profile_key <> EXCLUDED.profile_key')
             conn.execute('DELETE FROM crm_search_groups g WHERE NOT EXISTS '
                          '(SELECT 1 FROM crm_search_stage s WHERE s.id=g.id)')
-            enriched = sum(bool(routes.get(k)) for k in keys)
+            enriched = conn.execute("SELECT count(*) FROM crm_search_stage WHERE route<>'{}'::jsonb").fetchone()[0]
             conn.execute('UPDATE crm_search_state SET revision=%s,format=%s,model=%s,route_version=%s,'
                          'total=%s,enriched=%s,updated_at=now() WHERE id=1',
                          (revision,FORMAT,model,version,len(groups),enriched))
@@ -116,3 +121,72 @@ def facts(ids, revision, model, version, deadline=None):
                 raise data.NotReady('База обновилась во время поиска. Повторите запрос.')
             rows = conn.execute('SELECT id,facts FROM crm_search_groups WHERE id=ANY(%s)',(ids,)).fetchall()
     return dict(rows),info
+
+
+def text_query(conn, values):
+    if not values:return None
+    # Model supplies plain phrases only; PostgreSQL constructs and quotes tsquery.
+    return conn.execute("SELECT to_tsquery('russian',string_agg('('||q::text||')',' | ')) "
+                        "FROM (SELECT plainto_tsquery('russian',v) q FROM unnest(%s::text[]) v) p "
+                        'WHERE numnode(q)>0',(values,)).fetchone()[0]
+
+
+def candidate_pool(conn, query, domains, actions, routed=False):
+    predicates,params=[],[]
+    if query:
+        predicates.append('document @@ %s::tsquery');params.append(query)
+    if routed or not query:
+        if domains:
+            predicates.append('domains && %s::text[]');params.append(domains)
+        elif actions:
+            predicates.append('actions && %s::text[]');params.append(actions)
+        else:
+            return []
+    if not predicates:return []
+    score='ts_rank_cd(document,%s::tsquery,32)' if query else '0::real'
+    score_params=[query] if query else []
+    sql=('WITH scored AS (SELECT id,aorg,field_date,'+score+' AS score FROM crm_search_groups WHERE '
+         +' AND '.join(predicates)+'), diverse AS (SELECT *,row_number() OVER '
+         '(PARTITION BY aorg ORDER BY score DESC,field_date DESC,id) AS member FROM scored) '
+         'SELECT id,aorg,score FROM diverse WHERE member<=2 ORDER BY score DESC,field_date DESC,id LIMIT 120')
+    return conn.execute(sql,score_params+params).fetchall()
+
+
+def merge_pools(pools):
+    chosen=[]
+    for pool,reserve in zip(pools,(40,10,10)):
+        added=0
+        for _,aorg,_ in pool:
+            if aorg not in chosen:
+                chosen.append(aorg);added+=1
+                if added>=reserve:break
+    for pool in pools:
+        for _,aorg,_ in pool:
+            if len(chosen)>=60:break
+            if aorg not in chosen:chosen.append(aorg)
+    # Preserve at most two groups of each selected project across independent pools.
+    by_project={aorg:{} for aorg in chosen}
+    for pool in pools:
+        for key,aorg,score in pool:
+            if aorg in by_project:
+                by_project[aorg][key]=max(score,by_project[aorg].get(key,float('-inf')))
+    return [key for aorg in chosen for key,_ in sorted(by_project[aorg].items(),key=lambda p:(-p[1],p[0]))[:2]]
+
+
+def candidates(route, query, model, version, deadline=None):
+    with data.connection(deadline) as conn:
+        with conn.transaction():
+            conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            info=status(conn,model,version)
+            primary=text_query(conn,route['primary_terms'] or route['terms'] or [query])
+            expanded=text_query(conn,list(dict.fromkeys(route['terms']+route['primary_terms'])))
+            domains=[v for v in route['domains'] if v!='other']
+            actions=[v for v in route['actions'] if v!='other']
+            pools=[candidate_pool(conn,primary,[],[]),
+                   candidate_pool(conn,expanded,domains,actions,True),
+                   candidate_pool(conn,expanded,[],[]) if expanded else candidate_pool(conn,None,domains,actions)]
+            ids=merge_pools(pools)
+            if not ids:return info,[]
+            rows=conn.execute('SELECT id,facts,profile,route FROM crm_search_groups WHERE id=ANY(%s)',(ids,)).fetchall()
+            found={key:dict(facts,profile=profile,routing=metadata) for key,facts,profile,metadata in rows}
+    return info,[found[key] for key in ids]
