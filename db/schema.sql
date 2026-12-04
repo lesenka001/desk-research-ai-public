@@ -201,3 +201,5 @@ CREATE INDEX IF NOT EXISTS crm_search_domains_gin ON crm_search_groups USING GIN
 CREATE INDEX IF NOT EXISTS crm_search_actions_gin ON crm_search_groups USING GIN(actions);
 CREATE INDEX IF NOT EXISTS crm_search_aorg_idx ON crm_search_groups(aorg);
 CREATE INDEX IF NOT EXISTS crm_search_route_key_idx ON crm_search_groups(route_key);
+ALTER TABLE crm_search_groups ADD COLUMN IF NOT EXISTS attempted_at TIMESTAMPTZ NOT NULL DEFAULT 'epoch';
+CREATE INDEX IF NOT EXISTS crm_search_pending_idx ON crm_search_groups(attempted_at,id) WHERE route='{}'::jsonb;

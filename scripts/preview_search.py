@@ -10,7 +10,7 @@ from http.server import ThreadingHTTPServer
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from crm import domain, search as engine, search_data as data
+from crm import domain, search as engine, search_data as data, search_index as index
 from web.main import Handler
 from web import search as views
 
@@ -51,7 +51,11 @@ def measure(groups):
         known[data.profile_key(group,engine.model())]={'behavior':engine.bounded_text(p['behavior'],260),
                                                     'conditions':p['conditions']}
     report=dict(groups=len(groups),model=engine.model(),preparation_seconds=round(time.monotonic()-started,2),queries=[])
-    with patch.object(data,'read_groups',return_value=groups),patch.object(data,'profiles',return_value=known):
+    info=dict(revision=1,total=len(groups),enriched=0)
+    candidates=[dict(g,profile=known[data.profile_key(g,engine.model())],routing={}) for g in groups]
+    with patch.object(index,'read_status',return_value=info), \
+         patch.object(index,'candidates',return_value=(info,candidates)), \
+         patch.object(index,'facts',return_value=({g['id']:g for g in groups},info)):
         for query in ['Покупают зерновой кофе и готовят его дома','Регулярно используют приложение своего банка',
                       'Покупают корм для своей собаки']:
             started=time.monotonic()

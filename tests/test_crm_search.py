@@ -5,6 +5,7 @@ from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+from contextlib import contextmanager,ExitStack
 
 from crm import domain, search_data as data, search as s
 from tests.test_crm_domain import row
@@ -17,6 +18,22 @@ def group_set():
 
 def match(key='0', score=90, index=0):
     return dict(id=key,score=score,reason='Одинаковое поведение',differences='Возраст отличается',description_index=index)
+
+
+def query_answer(behavior=True):
+    return dict(domains=['food'],actions=['purchase'],terms=['кофе'],primary_terms=['кофе'],
+                summary='Покупатели кофе',behavior_specified=behavior)
+
+
+@contextmanager
+def prepared(groups,newer=None):
+    info=dict(revision=1,total=len(groups),enriched=0)
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(s.index,'read_status',return_value=info))
+        stack.enter_context(patch.object(s.index,'candidates',return_value=(info,groups)))
+        stack.enter_context(patch.object(s.index,'facts',return_value=({g['id']:g for g in (newer if newer is not None else groups)},info)))
+        stack.enter_context(patch.object(data,'read_groups',side_effect=AssertionError('Search must not read the full CRM')))
+        yield
 
 
 class SearchTests(unittest.TestCase):
@@ -115,46 +132,46 @@ class SearchTests(unittest.TestCase):
     def test_search_hydrates_actual_ir_and_sends_no_ir_to_model(self):
         groups=group_set()
         newer=[dict(g,mean=77,n=999) for g in groups]
-        profiles={data.profile_key(g,s.model()):dict(behavior='Кофе',conditions='18+') for g in groups}
         with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
-             patch.object(s,'ready_groups',return_value=(groups,profiles)), \
-             patch.object(data,'read_groups',return_value=newer), \
-             patch.object(s,'chat',return_value={'matches':[match()],'behavior_specified':True}) as api:
+             prepared(groups,newer), \
+             patch.object(s,'chat',side_effect=lambda _,payload,*args,**kwargs: \
+                          {'matches':[match()],'behavior_specified':True} if 'candidates' in payload else query_answer()) as api:
             result=s.search('Люди, покупающие кофе')
         self.assertEqual(result['results'][0]['mean'],77)
         self.assertEqual(result['results'][0]['n'],999)
         for call in api.call_args_list:
             self.assertNotIn('mean',str(call.args[1]))
-        self.assertEqual(len(api.call_args_list),2)
+        self.assertEqual(len(api.call_args_list),3)
 
     def test_changed_semantics_rejects_old_results(self):
         groups=group_set()
-        profiles={data.profile_key(g,s.model()):dict(behavior='Кофе',conditions='') for g in groups}
         with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
-             patch.object(s,'ready_groups',return_value=(groups,profiles)), \
-             patch.object(data,'read_groups',return_value=[]), \
-             patch.object(s,'chat',return_value={'matches':[match()],'behavior_specified':True}), self.assertRaises(s.SearchError) as error:
+             prepared(groups),patch.object(s.index,'facts',side_effect=data.NotReady('Обновилась база')), \
+             patch.object(s,'chat',side_effect=lambda _,payload,*args,**kwargs: \
+                          {'matches':[match()],'behavior_specified':True} if 'candidates' in payload else query_answer()), \
+             self.assertRaises(s.SearchError) as error:
             s.search('Покупатели кофе')
         self.assertEqual(error.exception.status,409)
 
-    def test_incomplete_index_does_not_search_subset(self):
-        with patch.object(data,'read_groups',return_value=group_set()), \
-             patch.object(data,'profiles',return_value={}), self.assertRaises(s.SearchError):
-            s.ready_groups()
+    def test_incomplete_projection_does_not_call_model(self):
+        with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
+             patch.object(s.index,'read_status',side_effect=data.NotReady('Индекс обновляется')), \
+             patch.object(s,'chat') as api,self.assertRaises(s.SearchError):
+            s.search('Покупатели кофе')
+        api.assert_not_called()
 
     def test_empty_crm_and_invalid_query(self):
         with self.assertRaises(s.SearchError): s.search('')
         with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
-             patch.object(s,'ready_groups',return_value=([],{})):
+             prepared([]):
             self.assertTrue(s.search('Покупатели кофе')['empty'])
 
     def test_no_behavior_warning_survives_empty_matches(self):
         groups=group_set()
-        profiles={data.profile_key(g,s.model()):dict(behavior='Кофе',conditions='') for g in groups}
         with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
-             patch.object(s,'ready_groups',return_value=(groups,profiles)), \
-             patch.object(data,'read_groups',return_value=groups), \
-             patch.object(s,'chat',return_value={'matches':[],'behavior_specified':False}):
+             prepared(groups), \
+             patch.object(s,'chat',side_effect=lambda _,payload,*args,**kwargs: \
+                          {'matches':[],'behavior_specified':False} if 'candidates' in payload else query_answer(False)):
             self.assertFalse(s.search('Мужчины 25–45 лет')['behavior_specified'])
 
     def test_batches_cover_every_profile_and_deadline(self):

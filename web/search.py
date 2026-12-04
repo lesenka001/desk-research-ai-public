@@ -54,6 +54,10 @@ def result_card(g, position):
 def results_html(result):
     warning = ('<p class="search-notice">В запросе не указано потребительское поведение; '
                'результаты подобраны по остальным признакам.</p>') if result.get('behavior_specified') is False else ''
+    enrichment=result.get('enrichment',{})
+    if enrichment.get('enriched',0)<enrichment.get('total',0):
+        warning += (f'<p class="search-footnote">Смысловая разметка: {enrichment["enriched"]} '
+                    f'из {enrichment["total"]}. Поиск включает всю принятую базу.</p>')
     if result['empty']:
         return '<div class="search-notice">В CRM пока нет принятых проектов для поиска.</div>'
     if not result['results']:

@@ -29,6 +29,11 @@ def status(conn, model, version):
     return dict(revision=row[0],total=row[5],enriched=row[6])
 
 
+def read_status(model, version, deadline=None):
+    with data.connection(deadline) as conn:
+        return status(conn,model,version)
+
+
 def sync_projection(model, version):
     with data.connection() as conn:
         try:
@@ -92,9 +97,17 @@ def publish_projection(groups, revision, model, version, before_publish=None):
 def pending(model, version, limit=32):
     with data.connection() as conn:
         status(conn,model,version)
-        rows = conn.execute("SELECT route_key,facts->'descriptions',profile FROM crm_search_groups "
-                            "WHERE route='{}'::jsonb ORDER BY id LIMIT %s",(limit,)).fetchall()
+        rows = conn.execute("SELECT route_key,descriptions,profile FROM (SELECT DISTINCT ON(route_key) "
+                            "route_key,facts->'descriptions' descriptions,profile,attempted_at "
+                            "FROM crm_search_groups WHERE route='{}'::jsonb "
+                            'ORDER BY route_key,attempted_at,id) p ORDER BY attempted_at,route_key LIMIT %s',
+                            (limit,)).fetchall()
     return [dict(id=key,descriptions=descriptions,profile=profile) for key,descriptions,profile in rows]
+
+
+def mark_attempt(keys):
+    with data.connection() as conn:
+        conn.execute('UPDATE crm_search_groups SET attempted_at=now() WHERE route_key=ANY(%s)',(keys,))
 
 
 def save_route(key, metadata):
