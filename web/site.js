@@ -38,3 +38,42 @@ document.addEventListener('click', async (event) => {
     message.textContent = 'Не удалось загрузить историю. Попробуйте еще раз.';
   }
 });
+
+document.getElementById('crm-search-form')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (form.dataset.busy) return;
+  const status = document.getElementById('search-status');
+  const target = document.getElementById('crm-search-results');
+  const button = form.querySelector('button');
+  const label = button.innerHTML;
+  form.dataset.busy = 'true';
+  button.disabled = true;
+  button.textContent = 'Ищем похожие ЦА…';
+  target.setAttribute('aria-busy', 'true');
+  target.replaceChildren();
+  status.textContent = 'Сравниваем потребительское поведение. Обычно это занимает 10–15 секунд, ожидание — до минуты.';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 61000);
+  try {
+    const response = await fetch('/crm-search', {
+      method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: new URLSearchParams({query: form.elements.query.value}), signal: controller.signal
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Поиск временно недоступен.');
+    // HTML is rendered/escaped on our server, never taken directly from the model.
+    target.innerHTML = result.html;
+    status.textContent = 'Поиск завершен.';
+    target.focus({preventScroll:true});
+  } catch (error) {
+    status.textContent = error.name === 'AbortError'
+      ? 'Время ожидания истекло. Попробуйте еще раз.' : error.message;
+  } finally {
+    clearTimeout(timer);
+    delete form.dataset.busy;
+    button.disabled = false;
+    button.innerHTML = label;
+    target.removeAttribute('aria-busy');
+  }
+});

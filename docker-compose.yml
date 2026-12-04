@@ -56,6 +56,9 @@ services:
       - PORT=8000
       - CRM_OWNER_PASSWORD=${CRM_OWNER_PASSWORD:-}
       - CRM_COOKIE_SECURE=${CRM_COOKIE_SECURE:-true}
+      - OPENWEBUI_BASE_URL=${OPENWEBUI_BASE_URL:-https://inside.omirussia.ru}
+      - OPENWEBUI_API_KEY=${OPENWEBUI_API_KEY}
+      - CRM_SEARCH_MODEL=${CRM_SEARCH_MODEL:-qwen3.8-27b}
       - DATABASE_URL=postgresql://${SERVICE_USER_POSTGRES}:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/desk_research
     depends_on:
       postgres:

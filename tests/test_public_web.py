@@ -28,7 +28,7 @@ class PublicWebTests(unittest.TestCase):
 
     def test_future_pages_work_without_database_or_form(self):
         with patch('web.main.db.connect') as connect:
-            for path in ('/calculate-ir','/crm-search'):
+            for path in ('/calculate-ir',):
                 status,headers,body=self.get(path)
                 self.assertEqual(status,200)
                 soup=BeautifulSoup(body,'html.parser')

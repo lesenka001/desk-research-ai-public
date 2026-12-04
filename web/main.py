@@ -3,6 +3,7 @@
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -10,6 +11,8 @@ import db
 from bot.main import CURRENT_AUDIENCE_FINDING_SQL
 from web import history, pages
 from web.crm import routes as crm_routes
+from web import search as crm_search
+from crm import search as search_engine
 
 SERVICE = 'web'
 
@@ -38,7 +41,10 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/site.js':
             self.respond(Path(__file__).with_name('site.js').read_text(encoding='utf-8'),content_type='text/javascript; charset=utf-8')
             return
-        if path in ('/calculate-ir','/crm-search'):
+        if path == '/crm-search':
+            self.respond(crm_search.search_page())
+            return
+        if path == '/calculate-ir':
             self.respond(pages.future(path))
             return
         if path not in ('/','/research','/health'):
@@ -68,6 +74,9 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(pages.error_page(503),503)
 
     def do_POST(self):
+        if urlsplit(self.path).path == '/crm-search':
+            crm_search.post(self)
+            return
         if not crm_routes(self): self.send_error(404)
 
     def log_message(self,fmt,*args):
@@ -76,9 +85,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     with db.connect() as conn: db.init_schema(conn)
+    stop = threading.Event()
+    threading.Thread(target=search_engine.index_loop,args=(stop,),daemon=True,name='crm-index').start()
     port=int(os.environ.get('PORT',8000))
     db.log(SERVICE,f'страница открыта на порту {port}')
-    ThreadingHTTPServer(('0.0.0.0',port),Handler).serve_forever()
+    try:
+        ThreadingHTTPServer(('0.0.0.0',port),Handler).serve_forever()
+    finally:
+        stop.set()
 
 
 if __name__=='__main__': main()
