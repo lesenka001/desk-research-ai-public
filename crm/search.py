@@ -140,11 +140,21 @@ def chunks(items, limit=24000):
     return result
 
 
-def profile_batch(part):
+def profile_batch(part, correction=None):
     # The model only copies short local IDs. Persistent hashes stay on the server.
     mapping = {str(i): item['id'] for i,item in enumerate(part)}
     wire = [dict(id=str(i), descriptions=item['descriptions']) for i,item in enumerate(part)]
-    answer = chat(PROFILE_PROMPT, {'audiences': wire}, time.monotonic()+58, 2500)
+    prompt = PROFILE_PROMPT
+    if correction in ('profile_behavior', 'profile_conditions'):
+        field = 'behavior' if correction == 'profile_behavior' else 'conditions'
+        target = 200 if field == 'behavior' else 100
+        prompt += (f'\nПредыдущая попытка отклонена: поле {field} имело неверный тип '
+                   f'или превысило лимит. Сформируй профиль заново по исходным описаниям. '
+                   f'{field} должно быть одной JSON-строкой, желательно до {target} символов. '
+                   'Не используй список, объект или null. Убери повторы и используй краткие '
+                   'формулировки, сохрани существенные ограничения и отрицания. '
+                   'Все поля и ID по-прежнему обязательны. Проверь длину перед ответом.')
+    answer = chat(prompt, {'audiences': wire}, time.monotonic()+58, 2500)
     profiles = answer.get('profiles')
     if not isinstance(profiles, list) or len(profiles) != len(mapping):
         raise ProfileError('profile_count')
@@ -156,9 +166,9 @@ def profile_batch(part):
         if key not in mapping or mapping[key] in clean:
             raise ProfileError('profile_identity')
         behavior, conditions = p.get('behavior'), p.get('conditions', '')
-        if not isinstance(behavior, str) or not behavior.strip() or len(behavior) > 260:
+        if not isinstance(behavior, str) or not behavior.strip() or len(behavior.strip()) > 260:
             raise ProfileError('profile_behavior')
-        if not isinstance(conditions, str) or len(conditions) > 140:
+        if not isinstance(conditions, str) or len(conditions.strip()) > 140:
             raise ProfileError('profile_conditions')
         clean[mapping[key]] = dict(behavior=behavior.strip(), conditions=conditions.strip())
     return clean
@@ -171,8 +181,20 @@ def prepare_part(part):
         if len(part) > 1:
             middle = len(part)//2
             return prepare_part(part[:middle]) + prepare_part(part[middle:])
-        db.log('web', f'Поисковый индекс CRM: профиль отклонен; code={error.code}')
-        return 1
+        # Identical temperature=0 requests can repeat the same invalid field forever.
+        # Give the model explicit validation feedback, with a bounded retry count.
+        code, clean = error.code, None
+        for _ in range(2):
+            if code not in ('profile_behavior', 'profile_conditions'):
+                break
+            try:
+                clean = profile_batch(part, correction=code)
+                break
+            except ProfileError as retry_error:
+                code = retry_error.code
+        if not clean:
+            db.log('web', f'Поисковый индекс CRM: профиль отклонен; code={code}')
+            return 1
     for key, profile in clean.items():
         data.save_profile(key, profile)
     return 0

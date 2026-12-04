@@ -20,6 +20,40 @@ def match(key='0', score=90, index=0):
 
 
 class SearchTests(unittest.TestCase):
+    def test_long_conditions_are_regenerated_from_source_with_feedback(self):
+        part=[dict(id='a'*64,descriptions=['Покупатели кофе, ограничения в исходном тексте'])]
+        invalid={'profiles':[dict(id='0',behavior='Покупают кофе',conditions='x'*141)]}
+        valid={'profiles':[dict(id='0',behavior='Покупают кофе',conditions='Москва, 25–55 лет')]}
+        with patch.object(s,'chat',side_effect=[invalid,valid]) as api,patch.object(data,'save_profile') as save:
+            self.assertEqual(s.prepare_part(part),0)
+        self.assertEqual(api.call_count,2)
+        self.assertIn('Предыдущая попытка отклонена: поле conditions',api.call_args.args[0])
+        self.assertEqual(api.call_args.args[1]['audiences'][0]['descriptions'],part[0]['descriptions'])
+        save.assert_called_once_with('a'*64,dict(behavior='Покупают кофе',conditions='Москва, 25–55 лет'))
+
+    def test_invalid_conditions_type_uses_correction_and_never_gets_stringified(self):
+        part=[dict(id='a',descriptions=['Кофе'])]
+        invalid={'profiles':[dict(id='0',behavior='Кофе',conditions=['Москва'])]}
+        valid={'profiles':[dict(id='0',behavior='Кофе',conditions='Москва')]}
+        with patch.object(s,'chat',side_effect=[invalid,valid]),patch.object(data,'save_profile') as save:
+            self.assertEqual(s.prepare_part(part),0)
+        self.assertEqual(save.call_args.args[1]['conditions'],'Москва')
+
+    def test_persistent_long_conditions_are_not_truncated_or_saved(self):
+        part=[dict(id='a',descriptions=['Кофе'])]
+        invalid={'profiles':[dict(id='0',behavior='Кофе',conditions='x'*141)]}
+        with patch.object(s,'chat',return_value=invalid) as api,patch.object(data,'save_profile') as save,patch.object(s.db,'log'):
+            self.assertEqual(s.prepare_part(part),1)
+        self.assertEqual(api.call_count,3)
+        save.assert_not_called()
+
+    def test_profile_length_counts_trimmed_string_and_preserves_meaning(self):
+        answer={'profiles':[dict(id='0',behavior=' Кофе ',conditions=' '+('x'*140)+' ')]}
+        with patch.object(s,'chat',return_value=answer):
+            result=s.profile_batch([dict(id='a',descriptions=['Кофе'])])
+        self.assertEqual(len(result['a']['conditions']),140)
+        self.assertEqual(result['a']['behavior'],'Кофе')
+
     def test_profile_wire_ids_are_short_and_result_maps_back_by_id(self):
         part=[dict(id='a'*64,descriptions=['Кофе']),dict(id='b'*64,descriptions=['Чай'])]
         answer={'profiles':[dict(id='1',behavior='Чай',conditions=''),dict(id='0',behavior='Кофе',conditions='')]}
