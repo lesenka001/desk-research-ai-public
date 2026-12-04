@@ -1,0 +1,76 @@
+import os
+import time
+import unittest
+from unittest.mock import patch
+
+from crm import domain, search_data as data, search as s
+from tests.test_crm_domain import row
+
+
+def group_set():
+    state,_=domain.import_rows(domain.empty_state(), [row(),row(2,aorg='200',audience='Покупатели кофе')])
+    return data.project_groups(state)
+
+
+def match(key='0', score=90, index=0):
+    return dict(id=key,score=score,reason='Одинаковое поведение',differences='Возраст отличается',description_index=index)
+
+
+class SearchTests(unittest.TestCase):
+    def test_invalid_model_answers_are_rejected(self):
+        candidates={'0':group_set()[0]}
+        for value in ({}, {'matches':[match('unknown')]}, {'matches':[match(),match()]},
+                      {'matches':[match(score=True)]}, {'matches':[match(score=float('nan'))]},
+                      {'matches':[match(index=-1)]}, {'matches':[match(index=True)]}):
+            with self.subTest(value=value), self.assertRaises(s.SearchError):
+                s.validate_matches(value,candidates,5)
+
+    def test_no_fillers_and_no_duplicate_tracker(self):
+        groups=group_set()
+        candidates={'0':groups[0],'1':dict(groups[0],id='other')}
+        self.assertEqual(s.validate_matches({'matches':[match(score=20)]},candidates,5),[])
+        with self.assertRaises(s.SearchError):
+            s.validate_matches({'matches':[match(),match('1')]},candidates,5,True)
+
+    def test_search_hydrates_actual_ir_and_sends_no_ir_to_model(self):
+        groups=group_set()
+        newer=[dict(g,mean=77,n=999) for g in groups]
+        profiles={data.profile_key(g,s.model()):dict(behavior='Кофе',conditions='18+') for g in groups}
+        with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
+             patch.object(s,'ready_groups',return_value=(groups,profiles)), \
+             patch.object(data,'read_groups',return_value=newer), \
+             patch.object(s,'chat',return_value={'matches':[match()]}) as api:
+            result=s.search('Люди, покупающие кофе')
+        self.assertEqual(result['results'][0]['mean'],77)
+        self.assertEqual(result['results'][0]['n'],999)
+        for call in api.call_args_list:
+            self.assertNotIn('mean',str(call.args[1]))
+        self.assertEqual(len(api.call_args_list),2)
+
+    def test_changed_semantics_rejects_old_results(self):
+        groups=group_set()
+        profiles={data.profile_key(g,s.model()):dict(behavior='Кофе',conditions='') for g in groups}
+        with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
+             patch.object(s,'ready_groups',return_value=(groups,profiles)), \
+             patch.object(data,'read_groups',return_value=[]), \
+             patch.object(s,'chat',return_value={'matches':[match()]}), self.assertRaises(s.SearchError) as error:
+            s.search('Покупатели кофе')
+        self.assertEqual(error.exception.status,409)
+
+    def test_incomplete_index_does_not_search_subset(self):
+        with patch.object(data,'read_groups',return_value=group_set()), \
+             patch.object(data,'profiles',return_value={}), self.assertRaises(s.SearchError):
+            s.ready_groups()
+
+    def test_empty_crm_and_invalid_query(self):
+        with self.assertRaises(s.SearchError): s.search('')
+        with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), \
+             patch.object(s,'ready_groups',return_value=([],{})):
+            self.assertTrue(s.search('Покупатели кофе')['empty'])
+
+    def test_batches_cover_every_profile_and_deadline(self):
+        items=[{'id':str(i),'text':'a'*100} for i in range(90)]
+        batches=s.chunks(items,1000)
+        self.assertEqual([i for b in batches for i in b],items)
+        with self.assertRaises(s.SearchError):s.chunks([{'text':'a'*1000}],100)
+        with self.assertRaises(s.SearchError):s.remaining(time.monotonic()-1)
