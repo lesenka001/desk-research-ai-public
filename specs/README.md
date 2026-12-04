@@ -16,6 +16,7 @@
 | `004-crm-project-import/` | Импорт CRM; runtime.md — запуск/проверки, hotfix-login.md — исправление T6 |
 | `005-crm-project-type-audience-selection/` | Тип проекта, группы ЦА и исправления T5; runtime.md — совместимость/проверки |
 | `006-home-update-history/` | Публичная история пополнений и навигация; реализована локально, runtime.md — приемка и HTML-превью |
+| `007-crm-semantic-search/` | Смысловой поиск ЦА через Open WebUI; проект SPEC ожидает утверждения |
 
 В SPEC 003 `runtime.md` описывает запуск, `rollback.md` — возврат релиза.
 Текущее состояние выпуска и следующая задача: [PROGRESS.md](../PROGRESS.md)

@@ -155,3 +155,10 @@ CREATE TABLE IF NOT EXISTS crm_history (
     filename    TEXT,
     report      JSONB NOT NULL
 );
+
+-- SPEC007: rebuildable profiles only; accepted CRM and import history are untouched.
+CREATE TABLE IF NOT EXISTS crm_search_profiles (
+    key         TEXT PRIMARY KEY,
+    profile     JSONB NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
