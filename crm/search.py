@@ -300,6 +300,8 @@ def search(query):
             info,groups=index.candidates(expanded,query,model(),routing.VERSION,deadline)
     except data.NotReady as error:
         raise SearchError(str(error)) from None
+    except data.DeadlineExceeded:
+        raise SearchError('Поиск занял слишком много времени. Попробуйте еще раз.',504) from None
     except ValueError:
         raise SearchError('Open WebUI вернул некорректный маршрут поиска.') from None
     candidates={str(i):g for i,g in enumerate(groups)}
@@ -333,6 +335,8 @@ def search(query):
                                model(),routing.VERSION,deadline)
     except data.NotReady as error:
         raise SearchError(str(error),409) from None
+    except data.DeadlineExceeded:
+        raise SearchError('Поиск занял слишком много времени. Попробуйте еще раз.',504) from None
     results = []
     for match in matches:
         original = candidates[match['id']]

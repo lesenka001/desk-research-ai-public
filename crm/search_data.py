@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 
 from psycopg.types.json import Jsonb
+from psycopg import errors
 
 import db
 from crm import domain
@@ -18,11 +19,38 @@ class NotReady(RuntimeError):
     pass
 
 
+class DeadlineExceeded(TimeoutError):
+    pass
+
+
+class DeadlineConnection:
+    def __init__(self, conn, deadline):
+        self.conn,self.deadline=conn,deadline
+
+    def __getattr__(self,name):
+        return getattr(self.conn,name)
+
+    def execute(self,query,params=None):
+        left=self.deadline-time.monotonic()
+        if left<=0:raise DeadlineExceeded('search deadline')
+        # SET does not acquire a data snapshot before SET TRANSACTION READ ONLY.
+        self.conn.execute('SET statement_timeout TO '+str(max(1,int(min(5,left)*1000))))
+        if time.monotonic()>=self.deadline:raise DeadlineExceeded('search deadline')
+        try:
+            return self.conn.execute(query,params)
+        except errors.QueryCanceled:
+            if time.monotonic()>=self.deadline-.01:
+                raise DeadlineExceeded('search deadline') from None
+            raise
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def project_groups(state):
+    if state.get('projects') == {}:
+        return []
     if state.get('metadata_version') != 5 or state.get('audience_matching_version') != 2:
         raise NotReady('База CRM требует обновления метаданных. Владельцу нужно один раз открыть раздел «База проектов».')
     result = []
@@ -52,14 +80,14 @@ def profile_key(group, model):
 def connection(deadline=None):
     left = deadline-time.monotonic() if deadline else 5
     if left <= 0:
-        raise TimeoutError('search deadline')
+        raise DeadlineExceeded('search deadline')
     with db.connect(timeout=max(1, math.ceil(min(5, left)))) as conn:
         left = deadline-time.monotonic() if deadline else 5
         if left <= 0:
-            raise TimeoutError('search deadline')
+            raise DeadlineExceeded('search deadline')
         conn.execute("SELECT set_config('statement_timeout', %s, false)",
                      (str(max(1,int(min(5,left)*1000))),))
-        yield conn
+        yield DeadlineConnection(conn,deadline) if deadline else conn
 
 
 def read_groups(deadline=None):

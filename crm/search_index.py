@@ -151,12 +151,13 @@ def candidate_pool(conn, query, domains, actions, routed=False):
     if routed or not query:
         if domains:
             predicates.append('domains && %s::text[]');params.append(domains)
-        elif actions:
+        if actions:
             predicates.append('actions && %s::text[]');params.append(actions)
-        else:
+        if not domains and not actions:
             return []
     if not predicates:return []
-    score='ts_rank_cd(document,%s::tsquery,32)' if query else '0::real'
+    # Frequency ranking avoids combinatorial cover-density work for broad OR expansions.
+    score='ts_rank(document,%s::tsquery,32)' if query else '0::real'
     score_params=[query] if query else []
     sql=('WITH scored AS (SELECT id,aorg,field_date,'+score+' AS score FROM crm_search_groups WHERE '
          +' AND '.join(predicates)+'), diverse AS (SELECT *,row_number() OVER '

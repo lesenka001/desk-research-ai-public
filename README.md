@@ -177,14 +177,19 @@ Web доступен на `http://localhost:8000`, Mini App бота — на
 ## Проверка
 
 Поиск похожих проектов `/crm-search` реализован локально по
-[SPEC 007](specs/007-crm-semantic-search/spec.md). Механика, настройка Open WebUI,
-проверки и открытая приемка: [runtime](specs/007-crm-semantic-search/runtime.md).
-`crm/search_data.py` — принятая проекция и производные PostgreSQL-профили,
-`crm/search.py` — подготовка и смысловое ранжирование, `web/search.py` — форма
+[SPEC 007](specs/007-crm-semantic-search/spec.md) и
+[SPEC 008](specs/008-crm-search-routing/spec.md). Маршрутизация, масштаб,
+обновление индекса и открытая приемка: [runtime SPEC008](specs/008-crm-search-routing/runtime.md).
+`crm/search_data.py` — общие ключи/профили, `crm/search_index.py` — полная SQL-проекция
+и индексированный отбор, `crm/search_routing.py` — смысловые метки и понятия,
+`crm/search.py` — фон и ограниченные модельные сравнения, `web/search.py` — форма
 и карточки. Для синтетического превью без CRM запустите
 `.\.venv\Scripts\python.exe -B scripts/preview_search.py` и откройте
 http://127.0.0.1:8768/crm-search. Ответ формы в этом режиме фиксирован,
 настоящий поиск использует внутренний Open WebUI и принятую PostgreSQL-базу.
+Нагрузочная проверка без production:
+`.\.venv\Scripts\python.exe -B scripts/benchmark_crm_search.py --live`
+с защищенным IR_TEST_DATABASE_URL из runtime SPEC008.
 
 Полный набор тестов:
 

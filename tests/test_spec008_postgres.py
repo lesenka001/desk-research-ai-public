@@ -1,9 +1,11 @@
 """Only the guarded isolated local database is accepted."""
 import os
 import unittest
+import time
 from unittest.mock import patch
 
 import db
+from psycopg.types.json import Jsonb
 from crm import search_data as data, search_index as index
 from tests.test_crm_search_routing import route
 from tests.test_crm_domain import row
@@ -18,6 +20,12 @@ class RoutingProjectionTests(unittest.TestCase):
     clean_schema=pg.PostgresAcceptanceTests.clean_schema
     uploaded=pg.PostgresAcceptanceTests.uploaded
     snapshot=pg.PostgresAcceptanceTests.snapshot
+
+    def test_fresh_empty_crm_has_complete_empty_projection_without_owner_login(self):
+        before=self.snapshot()
+        self.assertTrue(index.sync_projection(MODEL,VERSION))
+        self.assertEqual(index.read_status(MODEL,VERSION)['total'],0)
+        self.assertEqual(self.snapshot(),before)
 
     def test_complete_projection_reuses_profiles_and_does_not_write_crm(self):
         self.uploaded([row(),row(2,aorg='200',audience='Покупатели кофе')])
@@ -113,3 +121,36 @@ class RoutingProjectionTests(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT id,facts,document FROM crm_search_groups ORDER BY id').fetchall(),old)
             self.assertEqual(conn.execute('SELECT revision,total FROM crm_search_state').fetchone(),state)
         self.assertEqual(self.snapshot(),before)
+
+    def test_each_query_uses_remaining_overall_budget(self):
+        started=time.monotonic()
+        with self.assertRaises(data.DeadlineExceeded):
+            with data.connection(started+.2) as conn:
+                conn.execute('SELECT pg_sleep(.12)')
+                conn.execute('SELECT pg_sleep(.12)')
+        self.assertLess(time.monotonic()-started,.6)
+
+    def test_route_pool_keeps_old_buyer_among_many_recent_planners(self):
+        rows=[row(i+1,aorg=str(1000+i),audience=f'Планируют покупку кофе, сценарий {i}',end='2026-12-01') for i in range(140)]
+        rows.append(row(999,aorg='999',audience='Покупают кофе, давний опыт',end='2025-01-01'))
+        self.uploaded(rows)
+        groups=data.read_groups()
+        with data.connection() as conn:
+            with conn.transaction():
+                for g in groups:
+                    metadata=dict(route(),actions=['purchase'] if g['aorg']=='999' else ['plan'])
+                    conn.execute('INSERT INTO crm_search_routes(key,metadata) VALUES(%s,%s)',
+                                 (index.route_key(g,MODEL,VERSION),Jsonb(metadata)))
+        index.sync_projection(MODEL,VERSION)
+        _,found=index.candidates(dict(route(),primary_terms=['кофе']),'Покупатели кофе',MODEL,VERSION)
+        self.assertIn('999',[g['aorg'] for g in found])
+
+    def test_pending_groups_share_one_route_job_and_failures_move_to_back(self):
+        self.uploaded([row(i+1,aorg=str(2000+i)) for i in range(35)])
+        index.sync_projection(MODEL,VERSION)
+        self.assertEqual(len(index.pending(MODEL,VERSION)),1)
+        # A new, distinct source is not starved by a repeatedly failed shared key.
+        first=index.pending(MODEL,VERSION)[0]['id'];index.mark_attempt([first])
+        self.uploaded([row(100,aorg='3000',audience='Используют мобильный банк')])
+        index.sync_projection(MODEL,VERSION)
+        self.assertNotEqual(index.pending(MODEL,VERSION,1)[0]['id'],first)

@@ -6,6 +6,10 @@ from tests.test_crm_domain import row
 
 
 class ProjectionTests(unittest.TestCase):
+    def test_empty_legacy_base_is_empty_without_initializing_crm(self):
+        state={'projects':{},'aliases':{}}
+        self.assertEqual(data.project_groups(state),[])
+        self.assertEqual(state,{'projects':{},'aliases':{}})
     def test_accepted_tracker_facts_and_separate_audiences(self):
         state, _ = domain.import_rows(domain.empty_state(), [row(1, ir=20), row(2, ir=40, end='2026-12-01')])
         before = deepcopy(state)
