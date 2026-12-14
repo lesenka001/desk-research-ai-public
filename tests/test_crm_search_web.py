@@ -88,6 +88,20 @@ class SearchHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(body)['error'],'Тестовый сбой')
         self.assertNotIn('не найдены',body)
 
+    def test_multiline_form_reaches_real_engine_with_normalized_query(self):
+        from tests.test_crm_search import prepared, query_answer, match
+        import os
+        groups=group_set()
+        with patch.dict(os.environ,OPENWEBUI_API_KEY='synthetic'), prepared(groups), \
+             patch.object(engine,'chat',side_effect=lambda _,payload,*args,**kwargs:
+                          {'matches':[match()],'behavior_specified':True}
+                          if 'candidates' in payload else query_answer()) as api:
+            status,body=self.request(body=urlencode({'query':'Покупатели\r\n  кофе'}))
+        self.assertEqual(status,200)
+        self.assertIn('html',json.loads(body))
+        self.assertEqual(api.call_count,3)
+        self.assertTrue(all(c.args[1]['query']=='Покупатели кофе' for c in api.call_args_list))
+
     def test_rate_limit(self):
         with patch.object(engine,'search',return_value={'empty':True,'results':[]}):
             for _ in range(12):self.assertEqual(self.request()[0],200)

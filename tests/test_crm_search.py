@@ -126,8 +126,8 @@ class SearchTests(unittest.TestCase):
         groups=group_set()
         candidates={'0':groups[0],'1':dict(groups[0],id='other')}
         self.assertEqual(s.validate_matches({'matches':[match(score=20)]},candidates,5),[])
-        with self.assertRaises(s.SearchError):
-            s.validate_matches({'matches':[match(),match('1')]},candidates,5,True)
+        self.assertEqual([m['id'] for m in s.validate_matches(
+            {'matches':[match(),match('1')]},candidates,5,True)], ['0'])
 
     def test_search_hydrates_actual_ir_and_sends_no_ir_to_model(self):
         groups=group_set()
@@ -187,11 +187,11 @@ class SearchTests(unittest.TestCase):
         with patch.object(s,'chat',return_value={'matches':[match('1')],'behavior_specified':True}):
             with self.assertRaises(s.SearchError):
                 s.rank('кофе',[{'id':'0'}],candidates,time.monotonic()+2,5)
-        # Even the first pass must reject eight groups of one tracker.
+        # The first pass resolves different groups of one tracker.
         candidates={str(i):dict(groups[0],id=str(i)) for i in range(8)}
         with patch.object(s,'chat',return_value={'matches':[match(str(i)) for i in range(8)],'behavior_specified':True}):
-            with self.assertRaises(s.SearchError):
-                s.rank('кофе',[{'id':str(i)} for i in range(8)],candidates,time.monotonic()+2,8)
+            result,_ = s.rank('кофе',[{'id':str(i)} for i in range(8)],candidates,time.monotonic()+2,8)
+            self.assertEqual([m['id'] for m in result], ['0'])
 
     def test_actual_http_content_length_and_total_deadline(self):
         class API(BaseHTTPRequestHandler):

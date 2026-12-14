@@ -247,7 +247,7 @@ def validate_matches(answer, candidates, limit, final=False, profiles_only=False
     values = answer.get('matches')
     if not isinstance(values, list) or len(values) > limit:
         raise SearchError('Open WebUI вернул некорректный список совпадений.')
-    result, seen, aorgs = [], set(), set()
+    result, seen = [], set()
     for item in values:
         if not isinstance(item, dict) or not isinstance(item.get('id'), str):
             raise SearchError('Open WebUI вернул некорректный результат.')
@@ -261,16 +261,22 @@ def validate_matches(answer, candidates, limit, final=False, profiles_only=False
                 or not 0 <= score <= 100 or type(index) is not int
                 or not 0 <= index < len(group['descriptions'])):
             raise SearchError('Open WebUI вернул некорректную оценку.')
-        if final and group['aorg'] in aorgs:
-            raise SearchError('Open WebUI повторил трекер в результатах.')
         seen.add(key)
-        aorgs.add(group['aorg'])
         reason = '' if profiles_only else bounded_text(item.get('reason'), 600)
         differences = '' if profiles_only else bounded_text(item.get('differences'), 600)
         if score >= 40:
             result.append(dict(id=key, score=score, index=index, reason=reason, differences=differences))
-    return sorted(result, key=lambda r: (-r['score'], -int(candidates[r['id']]['date'].replace('-', '')),
-                                         candidates[r['id']]['aorg']))
+    # Validate the entire answer before resolving different groups of one project.
+    ordered = sorted(result, key=lambda r: (
+        -r['score'], -int(candidates[r['id']]['date'].replace('-', '')),
+        candidates[r['id']]['aorg'], r['id']))
+    unique, aorgs = [], set()
+    for item in ordered:
+        aorg = candidates[item['id']]['aorg']
+        if aorg not in aorgs:
+            unique.append(item)
+            aorgs.add(aorg)
+    return unique
 
 
 def rank(query, items, candidates, deadline, limit, final=False):
@@ -285,7 +291,10 @@ def rank(query, items, candidates, deadline, limit, final=False):
 
 
 def search(query):
-    if not isinstance(query, str) or not 10 <= len(query.strip()) <= 4000:
+    if not isinstance(query, str) or len(query) > 4000:
+        raise SearchError('Опишите ЦА: от 10 до 4000 символов.', 400)
+    query = ' '.join(query.split())
+    if not 10 <= len(query) <= 4000:
         raise SearchError('Опишите ЦА: от 10 до 4000 символов.', 400)
     if not os.environ.get('OPENWEBUI_API_KEY'):
         raise SearchError('Смысловой поиск пока не настроен.')
