@@ -19,6 +19,13 @@ def percent(value):
     return f'{value:.2f}'.rstrip('0').rstrip('.').replace('.', ',')+'%'
 
 
+def copy_number(value, label):
+    value = str(value).strip()
+    return (f'<button type="button" class="search-copy" data-copy="{esc(value)}" '
+            f'title="Скопировать {esc(label)}" aria-label="Скопировать {esc(label)} {esc(value)}">'
+            f'{esc(value)}</button>')
+
+
 def result_card(g, position):
     tracker = g['project_type'] == 'трекер'
     caption = (f'Средний IR за {g["count"]} '
@@ -28,7 +35,7 @@ def result_card(g, position):
     sample = f'{min(sizes)} — {max(sizes)}' if tracker and min(sizes) != max(sizes) else str(g['n'])
     label = f'<p class="search-group-label">{esc(g["label"])}</p>' if g.get('label') else ''
     descriptions = ''.join(f'<p>{esc(d)}</p>' for d in g['descriptions'])
-    rows = ''.join(f'<tr><td>{esc(r["pn"])}</td><td>{date_label(r["date"])}</td>'
+    rows = ''.join(f'<tr><td>{copy_number(r["pn"], "PN")}</td><td>{date_label(r["date"])}</td>'
                    f'<td>{r["n"]}</td><td>{percent(r["ir"])}</td></tr>' for r in g['rows'])
     details = (f'<details class="search-waves"><summary>Волны и описания ЦА ({g["count"]})</summary>'
                f'<div class="search-descriptions">{descriptions}</div><div class="search-table-wrap">'
@@ -39,14 +46,14 @@ def result_card(g, position):
             f'<strong>{percent(g["mean"])}</strong><span>{caption}</span>{interval}</div>'
             '<div class="search-result-content"><div class="search-result-heading">'
             f'<span class="search-position">{position:02d}</span>'
-            f'<h2><span class="search-aorg-label">аорг</span> {esc(g["aorg"])}</h2>'
+            f'<h2><span class="search-aorg-label">аорг</span> {copy_number(g["aorg"], "аорг")}</h2>'
             f'<span class="search-pn"><span>{"PN последней волны" if tracker else "PN"}</span>'
-            f'<b>{esc(g["latest"])}</b></span>'
+            f'<b>{copy_number(g["latest"], "PN")}</b></span>'
             f'<span class="search-type">{esc(g["project_type"])}</span></div>'
             f'<div class="search-facts"><span>Поле закрыто <b>{date_label(g["date"])}</b></span>'
             f'<span>Выборка N <b>{sample}</b></span></div>'
             f'{label}<p class="search-audience">{esc(g["matched_description"])}</p>'
-            + (f'<p class="search-source">Описание из {esc(g["matched_pn"])}</p>' if g['matched_pn'] != g['latest'] else '')
+            + (f'<p class="search-source">Описание из {copy_number(g["matched_pn"], "PN")}</p>' if g['matched_pn'] != g['latest'] else '')
             + f'<div class="search-explanation"><p><b>Почему похож</b> {esc(g["reason"])}</p>'
             f'<p><b>Что отличается</b> {esc(g["differences"])}</p></div>{details}</div></article>')
 
@@ -77,8 +84,10 @@ def search_page():
              '<textarea id="audience-query" name="query" minlength="10" maxlength="4000" rows="3" required '
              'placeholder="Например: покупатели зернового кофе, которые готовят его дома несколько раз в неделю"></textarea>'
              '<div class="search-form-bottom">'
-             '<button type="submit">Найти похожие проекты <span aria-hidden="true">↗</span></button></div></form>'
+             '<button type="submit">Найти похожие проекты <span aria-hidden="true">↗</span></button>'
+             '<button type="button" id="clear-audience" class="search-clear">Очистить</button></div></form>'
              '<p id="search-status" role="status" aria-live="polite"></p>'
+             '<p id="copy-status" role="status" aria-live="polite" aria-atomic="true"></p>'
              '<section id="crm-search-results" aria-label="Результаты поиска" tabindex="-1"></section>')
     return page('Поиск ЦА в CRM', body, '/crm-search', scripts=True)
 

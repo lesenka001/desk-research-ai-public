@@ -29,3 +29,11 @@ body.public-site{margin:0;background:var(--paper);color:var(--ink)}.site-main *{
 @media(max-width:1020px){.site-nav{gap:16px}.site-nav-group{gap:15px;font-size:12px}.site-nav .ir-action{padding:13px 20px}.site-descriptor{font-size:9px}.site-nav .ir-action span{margin-left:12px}}
 @media(max-width:760px){.site-header{padding:18px 18px 0}.site-brand-row{margin-bottom:20px}.site-descriptor{display:none}.site-nav{grid-template-columns:1fr;gap:13px;padding-bottom:18px}.site-nav>.ir-action{grid-row:1;justify-self:center;padding:13px 30px}.site-nav-group,.site-nav-group:last-child{justify-content:center;flex-wrap:wrap;gap:8px 22px;font-size:12px}.site-main{padding:34px 18px 55px}.site-main h1{letter-spacing:-1px}.page-intro{display:block;padding-bottom:25px}.intro-note{text-align:left;margin-top:18px}.update-day{grid-template-columns:1fr;gap:19px;padding:25px 0}.update-day h2{font-size:22px}.day-year{display:inline;margin-left:9px}.event{padding:20px}.event-counts{gap:20px}.event-counts strong{font-size:26px}.finding{grid-template-columns:62px minmax(0,1fr);gap:12px}.finding-value{font-size:26px}.event h3,.search-summary-title{font-size:23px}.material-heading{font-size:21px}.site-footer{flex-wrap:wrap;padding:20px 18px}.archive-list>.material{padding:20px}.coming-soon{margin-top:25px}}
 @media(prefers-reduced-motion:no-preference){.site-main{animation:site-appear .3s ease-out}@keyframes site-appear{from{opacity:.4;transform:translateY(5px)}to{opacity:1;transform:none}}}
+
+/* Search actions keep identifiers readable and the clear action secondary. */
+.search-form .search-clear{background:transparent;color:var(--muted);border:1px solid var(--line);font-weight:400}
+.search-form .search-clear:hover:not(:disabled){background:#eeefdf;color:var(--ink)}
+.search-copy{appearance:none;background:transparent;border:0;border-radius:0;color:inherit;font:inherit;letter-spacing:inherit;padding:0;cursor:pointer;user-select:text;text-align:inherit}
+.search-copy:hover{text-decoration:underline;text-decoration-style:dotted;text-underline-offset:4px}
+#copy-status{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:10;max-width:calc(100% - 40px);box-sizing:border-box;margin:0;padding:10px 16px;background:var(--ink);color:var(--paper);font-size:14px;box-shadow:0 3px 12px #0002}
+#copy-status:empty{display:none}

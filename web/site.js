@@ -39,16 +39,42 @@ document.addEventListener('click', async (event) => {
   }
 });
 
+document.getElementById('clear-audience')?.addEventListener('click', () => {
+  const form = document.getElementById('crm-search-form');
+  if (form.dataset.busy) return;
+  form.elements.query.value = '';
+  form.elements.query.focus();
+});
+
+let copyAttempt = 0;
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-copy]');
+  if (!button) return;
+  const status = document.getElementById('copy-status');
+  const attempt = ++copyAttempt;
+  status.textContent = '';
+  try {
+    await navigator.clipboard.writeText(button.dataset.copy);
+    if (attempt === copyAttempt) status.textContent = 'Скопировано';
+  } catch (error) {
+    if (attempt === copyAttempt) {
+      status.textContent = 'Не удалось скопировать. Выделите номер и скопируйте вручную.';
+    }
+  }
+});
+
 document.getElementById('crm-search-form')?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   if (form.dataset.busy) return;
   const status = document.getElementById('search-status');
   const target = document.getElementById('crm-search-results');
-  const button = form.querySelector('button');
+  const button = form.querySelector('button[type="submit"]');
+  const clear = document.getElementById('clear-audience');
   const label = button.innerHTML;
   form.dataset.busy = 'true';
   button.disabled = true;
+  clear.disabled = true;
   button.textContent = 'Ищем похожие ЦА…';
   target.setAttribute('aria-busy', 'true');
   target.replaceChildren();
@@ -73,6 +99,7 @@ document.getElementById('crm-search-form')?.addEventListener('submit', async (ev
     clearTimeout(timer);
     delete form.dataset.busy;
     button.disabled = false;
+    clear.disabled = false;
     button.innerHTML = label;
     target.removeAttribute('aria-busy');
   }

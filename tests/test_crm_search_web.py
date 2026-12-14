@@ -74,6 +74,35 @@ class SearchHTTPTests(unittest.TestCase):
         self.assertIsNone(soup.find('script'))
         self.assertEqual(soup.select_one('.search-ir strong').text,'20%')
 
+    def test_clear_and_copy_controls_are_accessible_and_exact(self):
+        page=BeautifulSoup(search.search_page(),'html.parser')
+        clear=page.select_one('#clear-audience')
+        self.assertEqual(clear['type'],'button')
+        self.assertEqual(clear.text,'Очистить')
+        self.assertEqual(len(page.select('.search-form-bottom button')),2)
+        self.assertEqual(page.select_one('#copy-status')['role'],'status')
+        group=group_set()[0]
+        group.update(aorg='00330100',project_type='трекер',matched_pn='PN000123',
+                     matched_description='Кофе',reason='Сходство',differences='Возраст',
+                     rows=[dict(group['rows'][0],pn='PN000123')])
+        soup=BeautifulSoup(search.result_card(group,1),'html.parser')
+        for selector,expected in (('h2 button','00330100'),('.search-pn button',group['latest']),
+                                  ('.search-source button','PN000123'),
+                                  ('.search-waves td button','PN000123')):
+            button=soup.select_one(selector)
+            self.assertEqual(button['data-copy'],expected)
+            self.assertEqual(button.text,expected)
+            self.assertEqual(button['type'],'button')
+            self.assertIn('Скопировать',button['aria-label'])
+
+    def test_copy_attributes_and_text_are_escaped(self):
+        value='PN000123" onclick="evil()<script>bad</script>'
+        soup=BeautifulSoup(search.copy_number(value,'PN'),'html.parser')
+        self.assertEqual(soup.button['data-copy'],value)
+        self.assertEqual(soup.button.text,value)
+        self.assertNotIn('onclick',soup.button.attrs)
+        self.assertIsNone(soup.script)
+
     def test_cross_site_or_missing_origin_does_not_call_model(self):
         for headers in ({},{'Origin':'https://evil.example'}):
             with patch.object(engine,'search') as api:
