@@ -29,6 +29,8 @@
 | `bot/` | Telegram-сводка и web-страница Mini App |
 | `web/` | История пополнений, архив исследований, навигация и CRM |
 | `crm/` | Приватный импорт CRM, расчеты волн и PostgreSQL-хранилище |
+| `crm/search.py`, `crm/search_data.py`, `crm/search_index.py`, `crm/search_routing.py` | Поиск ЦА, факты групп, SQL-проекция и смысловые маршруты |
+| `web/search.py` | Форма поиска и карточки проектов с копированием номеров |
 | `crm/public_history.py` | Допуск строк и публичные сводки загрузок по полной истории |
 | `web/history.py` | Read-only выборки дневной истории и архива |
 | `web/layout.py`, `web/pages.py`, `web/site.css`, `web/site.js` | Общая навигация, шаблоны, оформление и добавление дней |
@@ -37,6 +39,9 @@
 | `tests/` | Автоматические тесты источников, worker и интерфейсов |
 | `quality_check.py` | Платная локальная проверка модели без записи в PostgreSQL |
 | `scripts/release.py` | Приватный снимок развёрнутого релиза и откат одной командой |
+| `scripts/preview_search.py` | Живое синтетическое превью поиска без CRM/модели |
+| `scripts/benchmark_crm_search.py` | Нагрузочная проверка на выделенной локальной БД; `--live` вызывает модель |
+| `tests/test_search_actions.cjs` | Node-тесты очистки поля и копирования в контролируемом JS-окружении |
 | `scripts/preview_site.py` | Сборка HTML-превью на синтетических данных без БД |
 | `specs/` | Новые спецификации в формате `spec.md`, `plan.md`, `tasks.md` |
 | `_temp/spec-history/` | Сохранённые завершённые SPEC старого формата |
@@ -176,10 +181,13 @@ Web доступен на `http://localhost:8000`, Mini App бота — на
 
 ## Проверка
 
-Поиск похожих проектов `/crm-search` реализован локально по
+Поиск похожих проектов `/crm-search` реализован по
 [SPEC 007](specs/007-crm-semantic-search/spec.md) и
 [SPEC 008](specs/008-crm-search-routing/spec.md). Маршрутизация, масштаб,
 обновление индекса и открытая приемка: [runtime SPEC008](specs/008-crm-search-routing/runtime.md).
+Нормализация запроса и разрешение повторов групп — [SPEC009](specs/009-crm-search-result-resilience/spec.md),
+очистка ЦА и копирование аорг/PN — [SPEC010](specs/010-crm-search-clear-copy/spec.md).
+Текущий этап публикации и приемки находится в [PROGRESS.md](PROGRESS.md).
 `crm/search_data.py` — общие ключи/профили, `crm/search_index.py` — полная SQL-проекция
 и индексированный отбор, `crm/search_routing.py` — смысловые метки и понятия,
 `crm/search.py` — фон и ограниченные модельные сравнения, `web/search.py` — форма
@@ -195,6 +203,13 @@ http://127.0.0.1:8768/crm-search. Ответ формы в этом режиме
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+```
+
+Проверка действий формы и копирования (нужен Node.js):
+
+```powershell
+node --test tests/test_search_actions.cjs
+node --check web/site.js
 ```
 
 Проверка модели на свежих публикациях без изменения базы:
@@ -265,11 +280,12 @@ Telegram и Mini App показывают текущую версию наход
 
 ## Веб-страницы и HTML-превью
 
-Локальная реализация: `/` — история загрузок CRM и основных находок,
-`/research` — архив исследований с цитатами, `/calculate-ir` и `/crm-search`
-— страницы будущих функций, `/crm` — прежняя закрытая база владельца.
+Маршруты приложения: `/` — история загрузок CRM и основных находок,
+`/research` — архив исследований с цитатами, `/calculate-ir` — заглушка будущего
+расчета IR, `/crm-search` — поиск похожих ЦА, `/crm` — закрытая база владельца.
 Требования и результаты: [SPEC 006](specs/006-home-update-history/spec.md)
-и [runtime.md](specs/006-home-update-history/runtime.md). Выпуск еще не выполнялся.
+и [runtime.md](specs/006-home-update-history/runtime.md). Фактический этап выпуска
+и ограничения приемки — в PROGRESS.md.
 
 Собрать HTML без БД: `.\.venv\Scripts\python.exe -B scripts/preview_site.py`.
 Открыть `_temp/local-preview/spec006/index.html`. Все данные демонстрационные;
